@@ -18,3 +18,6 @@ rankbridge-api = "rankbridge.api:run"
 rankbridge-mcp = "rankbridge.mcp_server:run"
 [tool.setuptools.packages.find]
 include = ["rankbridge*"]
+
+[tool.setuptools.package-data]
+rankbridge = ["static/*.html", "static/*.js", "static/*.css"]
