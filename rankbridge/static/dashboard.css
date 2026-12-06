@@ -18,3 +18,31 @@
 .wordpress-write-consent{grid-column:1/-1;display:flex!important;flex-direction:row!important;align-items:flex-start;gap:10px!important;border:1px solid #f0d7a8;background:#fffaf0;border-radius:10px;padding:12px;font-size:12px;line-height:1.5}.wordpress-write-consent input{margin-top:3px;flex:0 0 auto}
 
 .wordpress-diff-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}.wordpress-diff-column{min-width:0;border:1px solid #e7ebf2;border-radius:12px;padding:14px;background:#fafbfe}.wordpress-diff-column h4{margin:0 0 12px;font-size:13px;letter-spacing:.1px}.wordpress-diff-current h4{color:#647087}.wordpress-diff-proposed{border-color:#cbd3ff;background:#f7f8ff}.wordpress-diff-proposed h4{color:#5267e8}.wordpress-diff-field+.wordpress-diff-field{margin-top:14px;padding-top:12px;border-top:1px solid #e7ebf2}.wordpress-diff-label{font-size:10px;text-transform:uppercase;letter-spacing:1px;font-weight:800;color:#778197}.wordpress-diff-value{margin:7px 0 0!important;color:#34415a!important;font-size:13px!important;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}.wordpress-diff-proposed .wordpress-diff-value{color:#26346f!important}@media(max-width:640px){.wordpress-diff-grid{grid-template-columns:1fr}}
+
+
+.domain-verification-panel {
+  display: grid;
+  gap: 0.65rem;
+  margin-top: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--line, #d9e1e8);
+  border-radius: 12px;
+  background: var(--surface, #f8fafc);
+}
+.domain-verification-panel h4,
+.domain-verification-panel p {
+  margin: 0;
+}
+.domain-verification-path,
+.domain-verification-token {
+  display: block;
+  overflow-wrap: anywhere;
+  padding: 0.7rem;
+  border-radius: 8px;
+  background: var(--surface-strong, #edf2f7);
+  color: var(--text, #1f2937);
+  user-select: text;
+}
+.domain-verification-token {
+  font-weight: 700;
+}
