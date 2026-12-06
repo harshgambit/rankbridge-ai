@@ -41,7 +41,9 @@ finding references, endpoint transport policy and evidence limits.
 
 ## Phase 2 — Real search visibility integrations
 
-- Google Search Console OAuth with least-privilege read-only scopes.
+- [x] Import Search Console query/page CSV exports through tenant-authenticated API routes.
+- [x] Persist imported visibility snapshots per organization and expose paginated list/detail reads.
+- [ ] Google Search Console OAuth with least-privilege read-only scopes.
 - Bing Webmaster Tools integration where supported.
 - Persist query/page/date metrics with source, property, date range and import time.
 - Compare periods, detect meaningful changes and separate observed data from
@@ -64,15 +66,16 @@ encryption, consent, rate limits and integration tests using mocked providers.
 - [x] Integrate tenant-key authentication and enforce organization scoping on
   project creation/list/detail, audit submission, history and report retrieval.
 - [x] Enforce per-key read/write scopes and conceal cross-tenant resources as 404.
-- [ ] Replace the privileged operator-key model for hosted deployments; add a
-  trusted provisioning workflow and tenant-safe browser dashboard.
-- [x] Add provider-neutral RS256 OIDC ID-token verification for configured issuer/audience/JWKS and nonce (verification primitive only).\n- [ ] Implement authorization-code flow with PKCE, one-time state/nonce storage, secure browser sessions, CSRF defenses, logout and invitations.
+- [x] Add trusted local tenant provisioning and a tenant-safe browser dashboard.
+- [ ] Replace the privileged operator-key model for hosted deployments.
+- [x] Add provider-neutral RS256 OIDC ID-token verification for configured issuer/audience/JWKS and nonce (verification primitive only).\n- [x] Implement initial OIDC authorization-code flow with PKCE, one-time state/nonce storage, secure browser sessions, CSRF defenses and logout.
+- [ ] Invitations and team management.
 - [ ] Domain verification via DNS TXT and/or controlled file token.
 - [ ] Quotas, abuse controls, backups and deletion/export workflows.
 
 **Security boundary:** tenant API-key access is now enforced on resource routes,
 but the configured operator key remains a privileged all-tenant credential.
-There is no browser OIDC/session flow or self-service tenant provisioning yet.
+The initial self-hosted browser OIDC/session flow and tenant-safe dashboard are implemented, but hosted SaaS hardening, invitations and self-service organization controls remain incomplete.
 Do not expose this as hosted SaaS before those gates, deployment hardening and
 independent security review are complete.
 

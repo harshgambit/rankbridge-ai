@@ -23,6 +23,7 @@ from .browser_auth import initialize_browser_auth_schema
 from .crawler import validate_public_url
 from .models import AuditReport
 from .tenancy import authenticate_tenant_api_key, create_organization, initialize_tenant_schema
+from .visibility import build_visibility_report
 
 
 ALL_SCOPES = frozenset({"projects:read", "projects:write", "audits:read", "audits:write"})
@@ -66,6 +67,19 @@ class AuditCreate(BaseModel):
     max_pages: int = Field(default=30, ge=1, le=100)
     max_depth: int = Field(default=2, ge=0, le=5)
     timeout: float = Field(default=10.0, ge=1.0, le=30.0)
+
+
+class VisibilityImport(BaseModel):
+    csv_text: str = Field(min_length=1, max_length=1_000_000)
+    source_name: str = Field(default="Search Console export.csv", min_length=1, max_length=120)
+
+    @field_validator("source_name")
+    @classmethod
+    def normalize_source_name(cls, value: str) -> str:
+        name = value.strip()
+        if not name or "/" in name or "\\" in name:
+            raise ValueError("source_name must be a plain filename.")
+        return name
 
 
 class AuditRead(BaseModel):
@@ -113,6 +127,19 @@ def _initialize_database(db_path: str) -> None:
         """)
         initialize_tenant_schema(db)
         initialize_browser_auth_schema(db)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS visibility_imports (
+                id TEXT PRIMARY KEY,
+                organization_id TEXT,
+                source_name TEXT NOT NULL,
+                report_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_visibility_org_created
+            ON visibility_imports(organization_id, created_at DESC)
+        """)
 
 
 def _run_audit_job(db_path: str, audit_id: str, target: str, options: AuditOptions) -> None:
@@ -369,6 +396,100 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         )
         background.add_task(_run_audit_job, db_path, audit_id, project["base_url"], options)
         return AuditRead(id=audit_id, project_id=project_id, status="queued", created_at=created_at)
+
+    @app.post("/v1/visibility/import", status_code=201, dependencies=auth)
+    def import_visibility(
+        payload: VisibilityImport,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        """Import an exported Search Console CSV into the caller's workspace."""
+        require_scope(principal, "audits:write")
+        try:
+            report = build_visibility_report(payload.csv_text)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        report.source = f"CSV import: {payload.source_name}"
+        import_id = str(uuid.uuid4())
+        created_at = _now()
+        serialized = report.model_dump_json()
+        with _connect(db_path) as db:
+            db.execute(
+                """INSERT INTO visibility_imports
+                   (id, organization_id, source_name, report_json, created_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (import_id, principal.organization_id, payload.source_name, serialized, created_at),
+            )
+            record_tenant_event(
+                db, principal, action="visibility.imported", resource_type="visibility_import",
+                resource_id=import_id,
+                metadata={"dimension": report.dimension, "rows_imported": report.rows_imported},
+            )
+        return {
+            "id": import_id,
+            "organization_id": principal.organization_id,
+            "source_name": payload.source_name,
+            "created_at": created_at,
+            "report": report.model_dump(),
+        }
+
+    @app.get("/v1/visibility", dependencies=auth)
+    def list_visibility_imports(
+        limit: int = 25, offset: int = 0,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        """List saved Search Console imports visible to this organization."""
+        require_scope(principal, "audits:read")
+        if limit < 1 or limit > 100 or offset < 0:
+            raise HTTPException(status_code=422, detail="limit must be 1-100 and offset must be non-negative.")
+        sql = (
+            "SELECT id, organization_id, source_name, report_json, created_at "
+            "FROM visibility_imports"
+        )
+        params: tuple = ()
+        if not principal.operator:
+            sql += " WHERE organization_id = ?"
+            params = (principal.organization_id,)
+        sql += " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+        params += (limit, offset)
+        with _connect(db_path) as db:
+            rows = db.execute(sql, params).fetchall()
+        return [
+            {
+                "id": row["id"],
+                "organization_id": row["organization_id"],
+                "source_name": row["source_name"],
+                "created_at": row["created_at"],
+                "report": json.loads(row["report_json"]),
+            }
+            for row in rows
+        ]
+
+    @app.get("/v1/visibility/{import_id}", dependencies=auth)
+    def get_visibility_import(
+        import_id: str,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        """Retrieve one saved Search Console import without cross-tenant disclosure."""
+        require_scope(principal, "audits:read")
+        sql = (
+            "SELECT id, organization_id, source_name, report_json, created_at "
+            "FROM visibility_imports WHERE id = ?"
+        )
+        params: tuple = (import_id,)
+        if not principal.operator:
+            sql += " AND organization_id = ?"
+            params += (principal.organization_id,)
+        with _connect(db_path) as db:
+            row = db.execute(sql, params).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Visibility import not found.")
+        return {
+            "id": row["id"],
+            "organization_id": row["organization_id"],
+            "source_name": row["source_name"],
+            "created_at": row["created_at"],
+            "report": json.loads(row["report_json"]),
+        }
 
     @app.get("/v1/events", dependencies=auth)
     def list_activity_events(
