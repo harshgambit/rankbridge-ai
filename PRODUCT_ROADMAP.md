@@ -51,8 +51,8 @@ finding references, endpoint transport policy and evidence limits.
 - Persist query/page/date metrics with source, property, date range and import time.
 - Compare periods, detect meaningful changes and separate observed data from
   crawler-derived heuristics.
-- [x] User-controlled Google connection and disconnect; encrypted credential storage.
-- [ ] User-controlled data refresh and provider-token revocation.
+- [x] User-controlled Google connection/disconnect, encrypted credential storage and provider-side refresh-token revocation.
+- [ ] User-controlled data refresh and scheduled refresh.
 
 Acceptance: verified property ownership, tenant-scoped credentials, token
 encryption, consent, rate limits and integration tests using mocked providers.
