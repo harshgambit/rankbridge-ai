@@ -93,3 +93,7 @@ for finding in report.findings:
 ```
 
 The SDK call is synchronous and read-only. It returns the same structured `AuditReport` model used by the CLI. Options enforce bounded crawl limits. Any hosted service wrapping the SDK must add authentication, quotas, tenant isolation, and network-level egress filtering; application DNS validation alone is not sufficient SSRF protection.
+
+### Structured data and answer-readiness signals
+
+The analyzer parses JSON-LD blocks, extracts declared `@type` values (including nodes in `@graph`), and flags parsed nodes that omit `@context` or `@type`. Non-Schema.org HTTP contexts are surfaced as a low-severity review signal, not treated as invalid JSON. These checks are deliberately conservative: RankBridge does not invent a schema type for a page or claim that structured data guarantees rich results or AI citations.
