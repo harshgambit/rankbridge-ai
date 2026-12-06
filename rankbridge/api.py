@@ -2937,6 +2937,12 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 (audit_id, payload.max_pages, payload.max_depth, payload.timeout,
                  created_at, created_at),
             )
+            db.execute(
+                """INSERT INTO audit_progress
+                   (audit_id, stage, pages_crawled, pages_skipped, pages_discovered, updated_at)
+                   VALUES (?, 'queued', 0, 0, NULL, ?)""",
+                (audit_id, created_at),
+            )
             record_tenant_event(
                 db, principal, action="audit.queued", resource_type="audit",
                 resource_id=audit_id, metadata={"project_id": project_id},
