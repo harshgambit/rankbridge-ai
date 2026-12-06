@@ -76,10 +76,23 @@ def analyze_page(url, status, html, response_headers=None):
     robots_tags = soup.find_all("meta", attrs={"name": lambda v: v and v.lower() in {"robots", "googlebot"}})
     page.meta_robots = [str(tag.get("content", "")).strip() for tag in robots_tags if tag.get("content")]
     page.x_robots_tag = headers.get("x-robots-tag", "")
-    meta_tokens = {token.strip().lower() for value in page.meta_robots for token in value.replace(";", ",").split(",")}
-    header_tokens = {token.strip().lower() for token in page.x_robots_tag.split(",")}
-    meta_noindex = "noindex" in meta_tokens
-    header_noindex = "noindex" in header_tokens
+    def robots_tokens(values):
+        tokens = set()
+        for value in values:
+            for raw_token in value.replace(";", ",").replace(" ", ",").split(","):
+                token = raw_token.strip().lower()
+                if not token:
+                    continue
+                # X-Robots-Tag may prefix directives with a crawler name, e.g. "googlebot: noindex".
+                if ":" in token:
+                    token = token.rsplit(":", 1)[1].strip()
+                tokens.add(token)
+        return tokens
+
+    meta_tokens = robots_tokens(page.meta_robots)
+    header_tokens = robots_tokens([page.x_robots_tag])
+    meta_noindex = bool(meta_tokens & {"noindex", "none"})
+    header_noindex = bool(header_tokens & {"noindex", "none"})
     page.noindex_detected = meta_noindex or header_noindex
     if meta_noindex:
         add("META_NOINDEX", "indexability", "high", "Noindex directive",
