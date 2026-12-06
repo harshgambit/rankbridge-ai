@@ -3865,7 +3865,10 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                    ORDER BY created_at DESC""",
                 (principal.organization_id,),
             ).fetchall()
-        return [dict(row) for row in rows]
+        return [
+            {**dict(row), "enabled": bool(row["enabled"])}
+            for row in rows
+        ]
 
     @app.post("/v1/integrations/google-search-console/schedules", status_code=201, dependencies=auth)
     def create_gsc_schedule(
@@ -3937,7 +3940,9 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                    FROM gsc_sync_schedules WHERE id = ? AND organization_id = ?""",
                 (schedule_id, principal.organization_id),
             ).fetchone()
-        return dict(row)
+        result = dict(row)
+        result["enabled"] = bool(result["enabled"])
+        return result
 
     @app.post("/v1/integrations/google-search-console/schedules/{schedule_id}/pause", dependencies=auth)
     def pause_gsc_schedule(
