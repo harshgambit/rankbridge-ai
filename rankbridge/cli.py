@@ -144,7 +144,7 @@ def tenant_create(
     email: str | None = typer.Option(None, "--email", help="Email from the verified identity token."),
     key_name: str = typer.Option("Initial API key", "--key-name"),
     scopes: str = typer.Option("projects:read,projects:write,audits:read,audits:write", "--scopes"),
-    database: Path = typer.Option(None, "--database", help="SQLite path; defaults to RANKBRIDGE_DATABASE_PATH or rankbridge.sqlite3."),
+    database: Path | None = typer.Option(None, "--database", help="SQLite path; defaults to RANKBRIDGE_DATABASE_PATH or rankbridge.sqlite3."),
 ):
     """Provision an organization and one tenant API key from a trusted local operator shell.
 
