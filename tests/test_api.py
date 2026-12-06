@@ -414,11 +414,12 @@ def test_dns_txt_domain_verification_round_trip(client, monkeypatch):
     assert payload["dns_record_value"] == payload["verification_token"]
 
     class FakeTXT:
-        strings = (payload["verification_token"].encode("utf-8"),)
+        def __init__(self, value):
+            self.strings = (value.encode("utf-8"),)
 
     monkeypatch.setattr(
         dns.resolver, "resolve",
-        lambda name, record_type, lifetime: [FakeTXT()],
+        lambda name, record_type, lifetime: [FakeTXT(payload["verification_token"])],
     )
     verified = client.post(
         f"/v1/projects/{project['id']}/domain-verifications/{payload['id']}/verify",
