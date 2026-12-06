@@ -573,6 +573,15 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             ).fetchone()
             if project is None:
                 raise HTTPException(status_code=404, detail="Project not found.")
+            global_active = db.execute(
+                "SELECT COUNT(*) FROM audits WHERE status IN ('queued', 'running')"
+            ).fetchone()[0]
+            global_limit = max(1, int(os.getenv("RANKBRIDGE_GLOBAL_MAX_ACTIVE_AUDITS", "20")))
+            if global_active >= global_limit:
+                raise HTTPException(
+                    status_code=429,
+                    detail="The server audit queue is full. Retry after a job finishes.",
+                )
             organization_id = project["organization_id"]
             max_active = max(1, int(os.getenv("RANKBRIDGE_TENANT_MAX_ACTIVE_AUDITS", "3")))
             active = db.execute(
