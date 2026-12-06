@@ -5065,6 +5065,27 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             )
         if execution is not None:
             raise HTTPException(status_code=409, detail="This draft already has an execution record; create a new draft for another attempt.")
+        from .wordpress import (
+            acquire_wordpress_post_lock, release_wordpress_post_lock,
+            mark_wordpress_post_lock_needs_reconciliation,
+        )
+        lock_token = str(uuid.uuid4())
+        lock_now = _now()
+        lock_expiry = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+        with _connect(db_path) as db:
+            lock_result = acquire_wordpress_post_lock(
+                db, organization_id=principal.organization_id,
+                site_url=connection.site_url, post_id=draft["post_id"],
+                lock_token=lock_token, now=lock_now,
+                lease_expires_at=lock_expiry,
+            )
+        if lock_result != "acquired":
+            detail = (
+                "This WordPress post needs manual reconciliation before another RankBridge write."
+                if lock_result == "needs_reconciliation"
+                else "Another RankBridge write is already in progress for this WordPress post."
+            )
+            raise HTTPException(status_code=409, detail=detail)
         try:
             _verify_wordpress_write_capabilities(connection)
             post, current_title, current_excerpt = _read_wordpress_post_for_write(
@@ -5139,9 +5160,9 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 )
                 mark_wordpress_post_lock_needs_reconciliation(
                     db, organization_id=principal.organization_id,
-                    site_url=connection.site_url, post_id=execution["post_id"],
+                    site_url=connection.site_url, post_id=draft["post_id"],
                     lock_token=lock_token,
-                    reason="WordPress rollback could not be verified; inspect the post manually.",
+                    reason="WordPress update could not be verified; inspect the post manually.",
                     now=_now(),
                 )
             raise HTTPException(
