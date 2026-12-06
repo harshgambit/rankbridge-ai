@@ -34,7 +34,12 @@ def setup_client(tmp_path, monkeypatch):
     return TestClient(application)
 
 
-def identity(client, subject):
+def identity(client, subject, write_enabled=False):
+    capabilities = {"read": True}
+    if write_enabled:
+        capabilities.update({
+            "edit_posts": True, "edit_published_posts": True, "publish_posts": True,
+        })
     with api._connect(client.app.state.database_path) as db:
         organization_id, user_id = create_organization(
             db, name=subject, identity_provider="test-idp", external_subject=subject,
@@ -46,7 +51,8 @@ def identity(client, subject):
             db, organization_id=organization_id, site_url="https://example.com",
             username="subscriber", application_password="read-only-application-password",
             wp_user_id=42, wp_user_name="Subscriber", roles=["subscriber"],
-            capabilities={"read": True}, encryption_key=ENCRYPTION_KEY,
+            capabilities=capabilities, encryption_key=ENCRYPTION_KEY,
+            write_enabled=write_enabled,
         )
     return organization_id, session, {"rb_session": token, "rb_csrf": session.csrf_token}
 
@@ -250,3 +256,189 @@ def test_wordpress_ai_draft_requires_configured_provider(tmp_path, monkeypatch):
         json={"post_id": 7, "audit_id": "wp-draft-audit"},
     )
     assert response.status_code == 503
+
+
+def test_approved_wordpress_draft_apply_and_rollback_are_explicit_and_verified(tmp_path, monkeypatch):
+    client = setup_client(tmp_path, monkeypatch)
+    organization_id, session, cookies = identity(
+        client, "wp-write-and-rollback", write_enabled=True,
+    )
+    add_audit(client, organization_id)
+    post_state = {
+        "id": 7, "status": "publish",
+        "link": "https://example.com/seo-basics/",
+        "title": "Original title",
+        "excerpt": "Original excerpt",
+        "content": "Content remains untouched.",
+    }
+
+    def fake_stream(method, url, **kwargs):
+        post = {
+            "id": 7, "status": "publish", "link": post_state["link"],
+            "title": {"rendered": post_state["title"]},
+            "excerpt": {"rendered": post_state["excerpt"]},
+            "content": {"rendered": post_state["content"]},
+        }
+        return nullcontext(SimpleNamespace(
+            raise_for_status=lambda: None,
+            iter_bytes=lambda: [json.dumps(post).encode("utf-8")],
+        ))
+
+    def fake_draft(**kwargs):
+        return WordPressContentDraft(
+            proposed_title="Approved factual title",
+            proposed_excerpt="Approved concise excerpt.",
+            rationale="The updated title is grounded in the existing page.",
+            based_on_finding_codes=["TITLE_MISSING"],
+            limitations=["Review search snippets after publishing."],
+            provider_model="mock-model",
+        )
+
+    def fake_get(url, **kwargs):
+        return SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {
+                "id": 7, "status": "publish", "link": post_state["link"],
+                "title": {"raw": post_state["title"]},
+                "excerpt": {"raw": post_state["excerpt"]},
+            },
+        )
+
+    write_calls = []
+    def fake_post(url, **kwargs):
+        write_calls.append(kwargs["json"])
+        post_state["title"] = kwargs["json"]["title"]
+        post_state["excerpt"] = kwargs["json"]["excerpt"]
+        return SimpleNamespace(raise_for_status=lambda: None)
+
+    monkeypatch.setattr(httpx, "stream", fake_stream)
+    monkeypatch.setattr(httpx, "get", fake_get)
+    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr("rankbridge.wordpress_drafts.draft_wordpress_metadata", fake_draft)
+
+    created = client.post(
+        "/v1/integrations/wordpress/drafts",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"post_id": 7, "audit_id": "wp-draft-audit"},
+    )
+    assert created.status_code == 201
+    draft_id = created.json()["id"]
+
+    unapproved = client.post(
+        f"/v1/integrations/wordpress/drafts/{draft_id}/apply",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"confirm": True},
+    )
+    assert unapproved.status_code == 409
+    assert write_calls == []
+
+    approved = client.post(
+        f"/v1/integrations/wordpress/drafts/{draft_id}/decision",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"decision": "approved"},
+    )
+    assert approved.status_code == 200
+
+    no_confirmation = client.post(
+        f"/v1/integrations/wordpress/drafts/{draft_id}/apply",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"confirm": False},
+    )
+    assert no_confirmation.status_code == 400
+    assert write_calls == []
+
+    applied = client.post(
+        f"/v1/integrations/wordpress/drafts/{draft_id}/apply",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"confirm": True},
+    )
+    assert applied.status_code == 200
+    assert applied.json()["execution_status"] == "applied"
+    assert post_state["title"] == "Approved factual title"
+    assert post_state["excerpt"] == "Approved concise excerpt."
+    assert post_state["content"] == "Content remains untouched."
+    assert write_calls == [{
+        "title": "Approved factual title",
+        "excerpt": "Approved concise excerpt.",
+    }]
+    assert client.get("/v1/integrations/wordpress/drafts", cookies=cookies).json()[0]["execution_status"] == "applied"
+
+    rolled_back = client.post(
+        f"/v1/integrations/wordpress/drafts/{draft_id}/rollback",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"confirm": True},
+    )
+    assert rolled_back.status_code == 200
+    assert rolled_back.json()["execution_status"] == "rolled_back"
+    assert post_state["title"] == "Original title"
+    assert post_state["excerpt"] == "Original excerpt"
+    assert post_state["content"] == "Content remains untouched."
+    assert client.get("/v1/integrations/wordpress/drafts", cookies=cookies).json()[0]["execution_status"] == "rolled_back"
+
+
+def test_wordpress_apply_is_blocked_if_post_changed_after_draft(tmp_path, monkeypatch):
+    client = setup_client(tmp_path, monkeypatch)
+    organization_id, session, cookies = identity(
+        client, "wp-write-stale", write_enabled=True,
+    )
+    add_audit(client, organization_id)
+    monkeypatch.setattr(
+        httpx, "stream",
+        lambda method, url, **kwargs: nullcontext(SimpleNamespace(
+            raise_for_status=lambda: None,
+            iter_bytes=lambda: [json.dumps({
+                "id": 7, "status": "publish", "link": "https://example.com/seo-basics/",
+                "title": {"rendered": "Original title"},
+                "excerpt": {"rendered": "Original excerpt"},
+                "content": {"rendered": "Content"},
+            }).encode("utf-8")],
+        )),
+    )
+    monkeypatch.setattr(
+        "rankbridge.wordpress_drafts.draft_wordpress_metadata",
+        lambda **kwargs: WordPressContentDraft(
+            proposed_title="New title", proposed_excerpt="New excerpt.",
+            rationale="Grounded recommendation.", based_on_finding_codes=["TITLE_MISSING"],
+            limitations=[], provider_model="mock",
+        ),
+    )
+    created = client.post(
+        "/v1/integrations/wordpress/drafts",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"post_id": 7, "audit_id": "wp-draft-audit"},
+    )
+    draft_id = created.json()["id"]
+    client.post(
+        f"/v1/integrations/wordpress/drafts/{draft_id}/decision",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"decision": "approved"},
+    )
+    monkeypatch.setattr(
+        httpx, "get",
+        lambda url, **kwargs: SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {
+                "id": 7, "status": "publish", "link": "https://example.com/seo-basics/",
+                "title": {"raw": "Changed by editor"},
+                "excerpt": {"raw": "New editor excerpt"},
+            },
+        ),
+    )
+    writes = []
+    monkeypatch.setattr(httpx, "post", lambda url, **kwargs: writes.append(kwargs))
+    response = client.post(
+        f"/v1/integrations/wordpress/drafts/{draft_id}/apply",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"confirm": True},
+    )
+    assert response.status_code == 409
+    assert writes == []
