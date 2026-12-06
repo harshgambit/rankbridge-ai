@@ -10,6 +10,7 @@ from .report import write_html, write_json
 from .fixes import build_fix_plan, write_fix_plan
 from .models import AuditReport
 from .visibility import import_visibility_csv
+from .ai_analysis import analyze_report_with_ai
 
 app = typer.Typer(help="Audit a website for technical SEO and answer-readiness signals.")
 console = Console()
@@ -97,6 +98,24 @@ def visibility(
     console.print(f"Impression-weighted average position {report.average_position:.2f}")
     console.print(f"Saved {output_file}")
     console.print("These are imported Search Console metrics, not RankBridge heuristic scores.")
+
+
+@app.command("analyze-ai")
+def analyze_ai(
+    input_file: Path = typer.Option(Path("rankbridge-report.json"), "--input", help="Audit JSON to analyze."),
+    output_file: Path = typer.Option(Path("rankbridge-ai-analysis.json"), "--output", help="AI analysis output JSON."),
+):
+    """Analyze an existing audit using an explicitly configured AI provider."""
+    if not input_file.is_file():
+        raise typer.BadParameter(f"Audit report not found: {input_file}")
+    try:
+        report_data = AuditReport.model_validate_json(input_file.read_text(encoding="utf-8"))
+        analysis = analyze_report_with_ai(report_data)
+        output_file.write_text(analysis.model_dump_json(indent=2), encoding="utf-8")
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    console.print(f"Saved evidence-grounded AI analysis to {output_file}")
+    console.print("AI output is advisory; no website changes were made.")
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import ValidationError
 
 from .audit import AuditOptions, audit_site
+from .ai_analysis import analyze_report_with_ai
 from .fixes import build_fix_plan
 from .models import AuditReport
 
@@ -46,6 +47,17 @@ def preview_fix_plan(report_json: str) -> str:
         plan = build_fix_plan(report)
         return plan.model_dump_json(indent=2)
     except (ValidationError, ValueError) as exc:
+        return json.dumps({"error": str(exc)})
+
+
+@server.tool()
+def analyze_audit_with_ai(report_json: str) -> str:
+    """Create evidence-grounded advisory analysis using configured AI provider credentials."""
+    try:
+        report = AuditReport.model_validate_json(report_json)
+        analysis = analyze_report_with_ai(report)
+        return analysis.model_dump_json(indent=2)
+    except (ValidationError, ValueError, RuntimeError) as exc:
         return json.dumps({"error": str(exc)})
 
 

@@ -1,0 +1,99 @@
+# RankBridge AI — Product Roadmap
+
+This roadmap distinguishes shipped capabilities from planned work. A feature is
+not considered complete until implementation, tests, security review and
+operational documentation are in place.
+
+## Product direction
+
+RankBridge is an optimization workflow platform with three connected products:
+
+1. **Open-source engine and SDK** — local, transparent, bounded website audits.
+2. **RankBridge Cloud** — secure multi-user workspace for projects, audits,
+   visibility history, collaboration and subscriptions.
+3. **AI and automation layer** — evidence-grounded analysis, MCP tools and
+   approval-controlled CMS changes.
+
+The product must never promise rankings, indexing, traffic growth or AI citations.
+Heuristic audit scores and observed search-performance metrics remain separate.
+
+## Phase 0 — Existing foundation (implemented MVP)
+
+- Python crawler, sitemap/robots diagnostics and deterministic SEO/AEO checks.
+- JSON/HTML reports and preview-only remediation plans.
+- Self-hosted FastAPI + SQLite dashboard and process-local jobs.
+- Optional MCP server and manual Search Console CSV import.
+
+Limitations: single-operator API, no tenant authorization, no durable workers,
+no domain ownership verification, no OAuth search integrations and no CMS writes.
+
+## Phase 1 — AI analysis foundation (in progress)
+
+- Optional OpenAI-compatible provider adapter; no provider key required for core audits.
+- Strict structured response schema and bounded evidence context.
+- Every AI insight must reference finding codes already present in the audit.
+- Clear uncertainty/limitations; no claims of ranking or AI-citation probability.
+- CLI report analysis and MCP read-only analysis tool.
+- Provider selection via environment variables; never store API keys in reports.
+
+Acceptance: tests cover missing configuration, malformed responses, invented
+finding references, endpoint transport policy and evidence limits.
+
+## Phase 2 — Real search visibility integrations
+
+- Google Search Console OAuth with least-privilege read-only scopes.
+- Bing Webmaster Tools integration where supported.
+- Persist query/page/date metrics with source, property, date range and import time.
+- Compare periods, detect meaningful changes and separate observed data from
+  crawler-derived heuristics.
+- User-controlled refresh, token revocation and encrypted credential storage.
+
+Acceptance: verified property ownership, tenant-scoped credentials, token
+encryption, consent, rate limits and integration tests using mocked providers.
+
+## Phase 3 — SaaS identity and tenant security
+
+- Organizations, users, memberships, invitations and roles.
+- Per-tenant API keys with hashes at rest, scoped permissions and rotation.
+- Tenant-scoped database queries and authorization on every resource.
+- Domain verification via DNS TXT and/or controlled file token.
+- Audit logs, quotas, abuse controls, backups and deletion/export workflows.
+
+Do not expose the current single-operator API as a public SaaS before this phase
+is complete and independently security-reviewed.
+
+## Phase 4 — Durable cloud execution
+
+- Worker queue (Redis-backed or managed queue), retries and idempotency.
+- Per-tenant concurrency and crawl budgets.
+- Job cancellation, progress events and retention policies.
+- Network-level egress restrictions to mitigate SSRF/DNS rebinding; no redirects,
+  private/reserved IPs or cloud metadata access.
+- Observability, alerting, backups and disaster recovery.
+
+## Phase 5 — Approval-controlled automation
+
+- CMS adapters beginning with WordPress REST API.
+- Read-only connection and preview/diff as the default.
+- Explicit per-action approval, least-privilege credentials and scoped writes.
+- High-risk canonical, robots, redirects, deletion and bulk content changes
+  require elevated confirmation.
+- Idempotency keys, pre-change snapshots, rollback and immutable action logs.
+- Dry-run mode and staging-first validation.
+
+Acceptance: no mutation without explicit approval; every applied change has
+actor, target, before/after, timestamp, result and rollback reference.
+
+## Phase 6 — Commercial launch
+
+- Plans, metering, billing, support and transparent usage limits.
+- Onboarding, domain verification, scheduled audits and team workspaces.
+- Privacy policy, terms, data retention controls and security response process.
+- Public status page, uptime monitoring and incident playbooks.
+- Free/open-source tier remains useful without a paid provider key.
+
+## Release gates
+
+A phase is not production-ready solely because CI passes. Required gates include
+security review, dependency updates, migration testing, tenant isolation tests,
+operational runbooks and verified deployment configuration.

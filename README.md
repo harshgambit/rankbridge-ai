@@ -158,3 +158,27 @@ rankbridge visibility .\gsc-queries.csv --output .\visibility.json
 ```
 
 The importer reports clicks, impressions, CTR, and impression-weighted average position, plus the top 20 queries or pages. It rejects malformed rows and records warnings. These are imported Search Console observations and are kept separate from RankBridge's heuristic audit score. The current release does not yet connect to the Search Console or Bing APIs automatically; users must export and import the CSV themselves.
+
+
+## Optional AI analysis
+
+The core crawler and deterministic checks work without an AI provider. To generate
+an evidence-grounded advisory analysis, configure an OpenAI-compatible endpoint:
+
+```powershell
+$env:RANKBRIDGE_AI_API_KEY = "your-provider-api-key"
+$env:RANKBRIDGE_AI_MODEL = "your-model-name"
+# Optional for compatible providers:
+$env:RANKBRIDGE_AI_ENDPOINT = "https://api.openai.com/v1/chat/completions"
+rankbridge analyze-ai --input rankbridge-report.json --output rankbridge-ai-analysis.json
+```
+
+The AI layer receives a bounded set of existing audit findings, must cite known
+finding codes, and cannot execute fixes. Provider credentials are read from the
+environment and are not included in reports. Use a provider you trust before
+sending website audit details to it. HTTPS is required except for localhost
+development endpoints. This optional integration is not required for local
+audits and does not promise rankings or AI citations.
+
+See [PRODUCT_ROADMAP.md](PRODUCT_ROADMAP.md) for the full AI, SaaS, search
+visibility and approval-controlled automation roadmap.
