@@ -105,8 +105,8 @@ def _run_audit_job(db_path: str, audit_id: str, target: str, options: AuditOptio
 
 def create_app(*, api_key: str | None = None, database_path: str | None = None) -> FastAPI:
     configured_key = api_key if api_key is not None else os.getenv("RANKBRIDGE_API_KEY")
-    if not configured_key or len(configured_key) < 24:
-        raise RuntimeError("Set RANKBRIDGE_API_KEY to a random secret of at least 24 characters.")
+    if configured_key is not None and len(configured_key) < 24:
+        raise RuntimeError("RANKBRIDGE_API_KEY must contain at least 24 characters.")
     db_path = database_path or os.getenv("RANKBRIDGE_DATABASE_PATH", "rankbridge.sqlite3")
     _initialize_database(db_path)
 
@@ -117,7 +117,14 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     )
     app.state.database_path = db_path
 
+    @app.on_event("startup")
+    def require_api_key_on_startup():
+        if not configured_key or len(configured_key) < 24:
+            raise RuntimeError("Set RANKBRIDGE_API_KEY to a random secret of at least 24 characters.")
+
     def authenticate(authorization: Annotated[str | None, Header()] = None) -> None:
+        if not configured_key:
+            raise HTTPException(status_code=503, detail="API credentials are not configured.")
         expected = "Bearer " + configured_key
         if authorization is None or not hmac.compare_digest(authorization, expected):
             raise HTTPException(
@@ -203,6 +210,14 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         )
 
     return app
+
+
+
+def run() -> None:
+    """Run the local API server; configure RANKBRIDGE_API_KEY first."""
+    import uvicorn
+
+    uvicorn.run("rankbridge.api:app", host="127.0.0.1", port=8000)
 
 
 app = create_app()
