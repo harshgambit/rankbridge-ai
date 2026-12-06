@@ -203,3 +203,38 @@ def test_wordpress_draft_requires_browser_session(tmp_path, monkeypatch):
         json={"post_id": 7, "audit_id": "audit"},
     )
     assert response.status_code == 403
+
+
+def test_wordpress_ai_draft_rejects_oversized_post_content(tmp_path, monkeypatch):
+    client = setup_client(tmp_path, monkeypatch)
+    organization_id, session, cookies = identity(client, "wp-draft-too-large")
+    add_audit(client, organization_id)
+    def large_stream(method, url, **kwargs):
+        response = SimpleNamespace(
+            raise_for_status=lambda: None,
+            iter_bytes=lambda: [b"x" * 2_000_001],
+        )
+        return nullcontext(response)
+    monkeypatch.setattr(httpx, "stream", large_stream)
+    response = client.post(
+        "/v1/integrations/wordpress/drafts",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"post_id": 7, "audit_id": "wp-draft-audit"},
+    )
+    assert response.status_code == 413
+    assert "2 MB" in response.json()["detail"]
+
+
+def test_wordpress_ai_draft_requires_configured_provider(tmp_path, monkeypatch):
+    client = setup_client(tmp_path, monkeypatch)
+    organization_id, session, cookies = identity(client, "wp-draft-no-provider")
+    add_audit(client, organization_id)
+    monkeypatch.delenv("RANKBRIDGE_AI_API_KEY", raising=False)
+    response = client.post(
+        "/v1/integrations/wordpress/drafts",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"post_id": 7, "audit_id": "wp-draft-audit"},
+    )
+    assert response.status_code == 503
