@@ -109,6 +109,17 @@ uvicorn rankbridge.api:app --host 127.0.0.1 --port 8000
 ```
 
 
+
+### One-command Windows startup
+
+After installing the project with `python -m pip install -e .`, run this from the repository root in PowerShell:
+
+```powershell
+.\scripts\start-rankbridge.ps1
+```
+
+The script generates a temporary API key if one is not already set, stores the SQLite database under your Windows Local AppData folder, and binds the server to localhost only. Copy the displayed key into the dashboard. The key is regenerated on a new PowerShell session unless you set your own `RANKBRIDGE_API_KEY`.
+
 ### Browser dashboard
 
 Open `http://127.0.0.1:8000/dashboard` after starting the API. Enter the configured API key to connect, create projects, start audits, and inspect report history. The key is held in page memory only and is not written to local storage. The dashboard is intentionally served by the same-origin API and does not require a separate Node.js build.
