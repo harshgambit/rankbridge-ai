@@ -4886,9 +4886,13 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             raise HTTPException(status_code=422, detail="limit must be 1-100 and offset must be non-negative.")
         with _connect(db_path) as db:
             rows = db.execute(
-                """SELECT d.*, COALESCE(e.status, 'not_implemented') AS execution_status
+                """SELECT d.*, COALESCE(e.status, 'not_implemented') AS execution_status,
+                          l.status AS post_lock_status, l.reason AS post_lock_reason
                    FROM wordpress_drafts d
                    LEFT JOIN wordpress_draft_executions e ON e.draft_id = d.id
+                   LEFT JOIN wordpress_post_locks l
+                     ON l.organization_id = d.organization_id
+                    AND l.site_url = d.site_url AND l.post_id = d.post_id
                    WHERE d.organization_id = ?
                    ORDER BY d.created_at DESC, d.id DESC LIMIT ? OFFSET ?""",
                 (principal.organization_id, limit, offset),
@@ -4907,6 +4911,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 "provider_model": row["provider_model"], "decision": row["decision"],
                 "decision_comment": row["decision_comment"], "created_at": row["created_at"],
                 "execution_status": row["execution_status"],
+                "post_lock_status": row["post_lock_status"],
+                "post_lock_reason": row["post_lock_reason"],
             }
             for row in rows
         ]
