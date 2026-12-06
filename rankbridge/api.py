@@ -3895,6 +3895,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     """UPDATE gsc_sync_schedules
                        SET row_limit = ?, lookback_days = ?, frequency_hours = ?,
                            enabled = 1, next_run_at = ?, last_error = NULL,
+                           worker_id = NULL, lease_expires_at = NULL,
                            updated_at = ? WHERE id = ? AND organization_id = ?""",
                     (payload.row_limit, payload.lookback_days, payload.frequency_hours,
                      now, now, schedule_id, principal.organization_id),
