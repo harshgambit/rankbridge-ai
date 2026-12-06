@@ -4815,6 +4815,26 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             raise HTTPException(status_code=409, detail="Approve the draft before applying it.")
         if draft["site_url"] != connection.site_url:
             raise HTTPException(status_code=409, detail="Draft site does not match the active WordPress connection.")
+        connection_hostname = (urlsplit(connection.site_url).hostname or "").rstrip(".").lower()
+        with _connect(db_path) as db:
+            project = db.execute(
+                """SELECT p.id FROM audits a
+                   JOIN projects p ON p.id = a.project_id
+                   WHERE a.id = ? AND p.organization_id = ?""",
+                (draft["audit_id"], principal.organization_id),
+            ).fetchone()
+            verified_domain = None if project is None else db.execute(
+                """SELECT 1 FROM domain_verifications
+                   WHERE project_id = ? AND organization_id = ?
+                     AND hostname = ? AND status = 'verified'
+                   LIMIT 1""",
+                (project["id"], principal.organization_id, connection_hostname),
+            ).fetchone()
+        if verified_domain is None:
+            raise HTTPException(
+                status_code=403,
+                detail="Verify this project's exact WordPress hostname before applying a content update.",
+            )
         if execution is not None:
             raise HTTPException(status_code=409, detail="This draft already has an execution record; create a new draft for another attempt.")
         try:

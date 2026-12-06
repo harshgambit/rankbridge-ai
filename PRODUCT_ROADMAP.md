@@ -111,6 +111,7 @@ remain required before public SaaS exposure.
 - [x] Before/after snapshots, post-update verification and guarded rollback.
 - [x] Side-by-side before/after review for WordPress title and excerpt drafts.
 - [x] Require an explicit exact-host allowlist for WordPress write mode, apply and rollback (staging-first guardrail).
+- [x] Require verified ownership of the project's exact WordPress hostname before applying approved content updates.
 - [ ] Add staging post snapshot/conflict validation workflow and broader CMS adapters.
 - [ ] Support for pages and SEO-plugin metadata with scoped permissions.
 - [ ] High-risk canonical, robots, redirects, deletion and bulk content changes
