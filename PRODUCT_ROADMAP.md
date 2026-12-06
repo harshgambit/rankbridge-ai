@@ -46,7 +46,8 @@ finding references, endpoint transport policy and evidence limits.
 - [x] Google Search Console OAuth connection with read-only scope, PKCE, one-time state, encrypted refresh-token storage and tenant-scoped property listing.
 - [x] User-triggered query/page and date-dimension Search Analytics sync with owner-level property enforcement and tenant-scoped history.
 - [x] On-demand period-over-period comparison for clicks, impressions, CTR and average position.
-- [ ] Anomaly detection and scheduled refresh.
+- [x] Conservative, threshold-based review signals for significant Search Console changes.
+- [ ] Scheduled refresh.
 - Bing Webmaster Tools integration where supported.
 - Persist query/page/date metrics with source, property, date range and import time.
 - Compare periods, detect meaningful changes and separate observed data from
