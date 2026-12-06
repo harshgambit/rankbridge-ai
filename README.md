@@ -117,3 +117,18 @@ The API provides:
 Send `Authorization: Bearer $RANKBRIDGE_API_KEY` with every `/v1` request. The server refuses to start without a configured key of at least 24 characters. SQLite persists project and audit history.
 
 **Deployment limits:** this is a self-hosted single-operator MVP. Background jobs run in the API process and are not durable across a process crash; project records are not yet multi-tenant isolated. Do not expose it publicly until adding domain ownership verification, network egress controls, rate limits, durable workers, tenant authorization, HTTPS, secret rotation, backups, and an operational security review. Bind to localhost for local use.
+
+## MCP server (optional)
+
+RankBridge provides an optional Model Context Protocol server for compatible AI clients. Install the extra and start the stdio server:
+
+```powershell
+python -m pip install -e ".[mcp]"
+rankbridge-mcp
+```
+
+Tools exposed:
+- `audit_website` — run a bounded, read-only audit of an authorized public website.
+- `preview_fix_plan` — convert an audit JSON report into a human-reviewable remediation plan.
+
+The MCP server does not execute fixes or modify websites. Configure the client to launch `rankbridge-mcp` as a local stdio process. The MCP dependency is optional and is not installed by the standard package.
