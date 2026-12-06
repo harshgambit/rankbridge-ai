@@ -124,6 +124,7 @@
         ? ownerProperties.length + " owner-level property/properties available."
         : "Google is connected, but no owner-level properties are available for syncing.";
       $("#gsc-sync-button").disabled = ownerProperties.length === 0;
+      $("#gsc-compare-button").disabled = ownerProperties.length === 0;
       await loadGscSyncHistory();
     } catch (error) {
       $("#gsc-connected").hidden = true;
@@ -134,6 +135,66 @@
         showMessage("#gsc-connect-message", error.message, true);
       }
     }
+  }
+
+  function renderGscComparison(comparison) {
+    const root = $("#gsc-comparison");
+    root.replaceChildren();
+    root.hidden = false;
+    root.append(node("h3", "", "Period comparison · " + comparison.site_url));
+    const periods = node("div", "gsc-period-grid");
+    [
+      ["Current period", comparison.current_period],
+      ["Previous period", comparison.previous_period]
+    ].forEach(([label, period]) => {
+      const card = node("article", "gsc-period-card");
+      card.append(
+        node("strong", "", label),
+        node("p", "muted", period.start_date + " to " + period.end_date)
+      );
+      const metrics = node("div", "visibility-metrics");
+      metrics.append(
+        node("div", "", Number(period.clicks || 0).toLocaleString() + " clicks"),
+        node("div", "", Number(period.impressions || 0).toLocaleString() + " impressions"),
+        node("div", "", (Number(period.ctr || 0) * 100).toFixed(2) + "% CTR"),
+        node("div", "", Number(period.average_position || 0).toFixed(2) + " avg. position")
+      );
+      card.append(metrics);
+      periods.append(card);
+    });
+    root.append(periods);
+    const changes = comparison.changes || [];
+    root.append(node("h4", "", "Largest query/page changes"));
+    if (!changes.length) {
+      root.append(node("p", "empty-state", "No query/page rows were returned for either period."));
+    } else {
+      const table = document.createElement("table");
+      table.className = "gsc-change-table";
+      const header = document.createElement("tr");
+      ["Query / page", "Clicks Δ", "Impressions Δ", "CTR Δ (pp)", "Position Δ"].forEach((label) => {
+        header.append(node("th", "", label));
+      });
+      const thead = document.createElement("thead");
+      thead.append(header);
+      table.append(thead);
+      const tbody = document.createElement("tbody");
+      changes.slice(0, 20).forEach((change) => {
+        const row = document.createElement("tr");
+        const key = change[comparison.dimension] || "";
+        const signed = (value) => (Number(value) > 0 ? "+" : "") + Number(value || 0).toFixed(2);
+        row.append(
+          node("td", "gsc-change-key", key),
+          node("td", "", signed(change.clicks_delta)),
+          node("td", "", signed(change.impressions_delta)),
+          node("td", "", signed(change.ctr_delta_percentage_points)),
+          node("td", "", signed(change.average_position_delta))
+        );
+        tbody.append(row);
+      });
+      table.append(tbody);
+      root.append(table);
+    }
+    root.append(node("p", "muted", comparison.position_note || "Lower average position is better."));
   }
 
   async function loadGscSyncHistory() {
@@ -355,6 +416,31 @@
       showMessage("#gsc-connect-message", "Google Search Console disconnected.");
     } catch (error) {
       showMessage("#gsc-message", error.message, true);
+    }
+  });
+
+  $("#gsc-compare-button").addEventListener("click", async () => {
+    const button = $("#gsc-compare-button");
+    button.disabled = true;
+    try {
+      const comparison = await request("/v1/integrations/google-search-console/compare", {
+        method: "POST",
+        body: JSON.stringify({
+          site_url: $("#gsc-property").value,
+          start_date: $("#gsc-start-date").value,
+          end_date: $("#gsc-end-date").value,
+          dimension: $("#gsc-dimension").value,
+          row_limit: 1000
+        })
+      });
+      renderGscComparison(comparison);
+      showMessage("#gsc-message", "Compared the selected period with the previous " +
+        "equal-length period.");
+    } catch (error) {
+      showMessage("#gsc-message", error.message, true);
+    } finally {
+      button.disabled = $("#gsc-property").selectedOptions.length === 0 ||
+        $("#gsc-property").selectedOptions[0].disabled;
     }
   });
 
