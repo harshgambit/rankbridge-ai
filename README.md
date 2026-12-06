@@ -135,7 +135,29 @@ Send `Authorization: Bearer $RANKBRIDGE_API_KEY` with every `/v1` request. The s
 
 **Tenant API-key access:** the API also accepts the per-organization keys created by the tenant-key management primitives. Tenant keys are checked for expiry/revocation and their scopes are enforced; project creation, listing, detail, audit submission, history and report retrieval are organization-scoped. A tenant cannot distinguish another organization's resource from a missing resource (404). The configured `RANKBRIDGE_API_KEY` remains a privileged operator key that can access all organizations for local administration and backward compatibility. Keep it secret and never give it to a tenant.
 
-Tenant provisioning is available only through a trusted local operator shell. After verifying a user through your identity provider outside RankBridge, provision the organization and one-time API key with `rankbridge tenant-create --name "Acme" --identity-provider "https://issuer.example/" --external-subject "verified-subject"`. The command does not perform or verify login; never pass an unverified subject. It prints the raw API key once. Revoke it with `rankbridge tenant-key-revoke --organization-id ORG_ID --key-id KEY_ID`. Set `RANKBRIDGE_DATABASE_PATH` or pass `--database` so the CLI and API use the same database. Browser OIDC login, sessions, invitations and self-service signup are not implemented. Background jobs run in-process and are not durable across a crash. This is **not production-ready hosted SaaS**. Before public deployment add verified identity onboarding, domain ownership checks, network egress controls, rate limits, durable workers, HTTPS, secret rotation, backups, operational monitoring and an independent security review. Bind to localhost for local use.
+Tenant provisioning is available only through a trusted local operator shell. After verifying a user through your identity provider outside RankBridge, provision the organization and one-time API key with `rankbridge tenant-create --name "Acme" --identity-provider "https://issuer.example/" --external-subject "verified-subject"`. The command does not perform or verify login; never pass an unverified subject. It prints the raw API key once. Revoke it with `rankbridge tenant-key-revoke --organization-id ORG_ID --key-id KEY_ID`. Set `RANKBRIDGE_DATABASE_PATH` or pass `--database` so the CLI and API use the same database. Browser OIDC authorization-code login and opaque sessions are implemented as an opt-in self-hosted feature. Configure all OIDC values below before enabling it. Invitations, team management, password login and self-service organization creation are not implemented. Background jobs run in-process and are not durable across a crash. This is **not production-ready hosted SaaS**. Before public deployment add verified identity onboarding, domain ownership checks, network egress controls, rate limits, durable workers, HTTPS, secret rotation, backups, operational monitoring and an independent security review. Bind to localhost for local use.
+
+
+### Optional OIDC browser login
+
+The self-hosted API includes an opt-in OIDC authorization-code flow with PKCE S256, one-time state and nonce, issuer/audience/JWKS ID-token verification, organization provisioning for first-time identities, hashed opaque sessions, HttpOnly session cookies, CSRF-protected logout, and session revocation.
+
+Configure these environment variables from your identity provider's trusted application settings (never from user input):
+
+```powershell
+$env:RANKBRIDGE_OIDC_ISSUER = "https://accounts.example.com/"
+$env:RANKBRIDGE_OIDC_AUDIENCE = "your-client-id"
+$env:RANKBRIDGE_OIDC_JWKS_URI = "https://accounts.example.com/.well-known/jwks.json"
+$env:RANKBRIDGE_OIDC_AUTHORIZATION_ENDPOINT = "https://accounts.example.com/authorize"
+$env:RANKBRIDGE_OIDC_TOKEN_ENDPOINT = "https://accounts.example.com/token"
+$env:RANKBRIDGE_OIDC_CLIENT_ID = "your-client-id"
+$env:RANKBRIDGE_OIDC_CLIENT_SECRET = "your-client-secret"
+$env:RANKBRIDGE_OIDC_REDIRECT_URI = "https://your-domain.example/auth/callback"
+```
+
+Start login at `/auth/login`. The provider returns to `/auth/callback`; `GET /auth/me` returns the current session and CSRF token; `POST /auth/logout` requires that token in `X-CSRF-Token`. Set `RANKBRIDGE_COOKIE_SECURE=false` only for isolated local HTTP development; keep it enabled behind HTTPS. The callback uses a fixed configured redirect URI and does not accept arbitrary post-login redirect targets.
+
+This is an initial single-organization-per-user browser login, not a complete commercial identity platform. It does not yet include invitations, account linking, password reset, multi-organization switching, provider discovery, rate limiting, or a polished login UI. Use a trusted OIDC provider and HTTPS, protect the client secret, configure secure reverse-proxy headers, and complete an independent security review before exposing it publicly.
 
 ## MCP server (optional)
 
