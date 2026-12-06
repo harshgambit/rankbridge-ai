@@ -200,6 +200,14 @@ def process_due_gsc_schedules(
             next_run = _stamp(current + timedelta(hours=row["frequency_hours"]))
             with _connect(db_path) as db:
                 db.execute("BEGIN IMMEDIATE")
+                still_owned = db.execute(
+                    """SELECT 1 FROM gsc_sync_schedules
+                       WHERE id = ? AND worker_id = ? AND enabled = 1""",
+                    (row["id"], worker),
+                ).fetchone()
+                if still_owned is None:
+                    db.commit()
+                    continue
                 db.execute(
                     """INSERT INTO gsc_syncs
                        (id, organization_id, site_url, start_date, end_date, dimension,
