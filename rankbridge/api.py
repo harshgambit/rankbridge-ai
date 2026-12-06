@@ -140,6 +140,7 @@ class WordPressConnect(BaseModel):
     site_url: str = Field(min_length=10, max_length=2048)
     username: str = Field(min_length=1, max_length=120)
     application_password: str = Field(min_length=20, max_length=256)
+    allow_writes: bool = False
 
     @field_validator("site_url")
     @classmethod
@@ -248,6 +249,27 @@ def _initialize_database(db_path: str) -> None:
         db.execute("""
             CREATE INDEX IF NOT EXISTS idx_wordpress_drafts_org_created
             ON wordpress_drafts(organization_id, created_at DESC)
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS wordpress_draft_executions (
+                draft_id TEXT PRIMARY KEY REFERENCES wordpress_drafts(id) ON DELETE CASCADE,
+                organization_id TEXT NOT NULL,
+                post_id INTEGER NOT NULL,
+                before_title TEXT NOT NULL,
+                before_excerpt TEXT NOT NULL,
+                after_title TEXT NOT NULL,
+                after_excerpt TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN (
+                    'applying', 'applied', 'rolling_back', 'rolled_back', 'needs_reconciliation'
+                )),
+                applied_at TEXT NOT NULL,
+                rolled_back_at TEXT,
+                actor_user_id TEXT
+            )
+        """)
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_wordpress_draft_executions_org
+            ON wordpress_draft_executions(organization_id, applied_at DESC)
         """)
         db.execute("""
             CREATE TABLE IF NOT EXISTS gsc_syncs (
@@ -1583,13 +1605,29 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     detail="The WordPress account must have the read capability.",
                 )
             write_capabilities = (
-                "edit_posts", "edit_pages", "publish_posts", "delete_posts",
-                "manage_options", "upload_files",
+                "edit_posts", "edit_published_posts", "publish_posts", "delete_posts",
+                "delete_others_posts", "edit_pages", "delete_pages", "manage_options",
+                "upload_files",
             )
-            if any(capabilities.get(name, False) for name in write_capabilities):
+            if payload.allow_writes:
+                if not capabilities.get("edit_posts") or not capabilities.get("edit_published_posts"):
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Write mode requires edit_posts and edit_published_posts capabilities.",
+                    )
+                dangerous = (
+                    "delete_posts", "delete_others_posts", "edit_pages", "delete_pages",
+                    "manage_options", "upload_files",
+                )
+                if any(capabilities.get(name, False) for name in dangerous):
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Use a restricted WordPress role that can edit published posts but cannot delete content or manage the site.",
+                    )
+            elif any(capabilities.get(name, False) for name in write_capabilities):
                 raise HTTPException(
                     status_code=422,
-                    detail="Use a dedicated WordPress account without content or site write capabilities.",
+                    detail="This account has write capabilities. Enable the explicit write mode or use a read-only WordPress account.",
                 )
             with _connect(db_path) as db:
                 from .wordpress import save_wordpress_connection
@@ -1599,6 +1637,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     application_password=payload.application_password,
                     wp_user_id=user_id, wp_user_name=user_name, roles=roles,
                     capabilities=capabilities, encryption_key=encryption_key,
+                    write_enabled=payload.allow_writes,
                 )
                 record_tenant_event(
                     db, principal, action="integration.wordpress.connected",
