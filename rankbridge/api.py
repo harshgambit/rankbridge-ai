@@ -1064,15 +1064,41 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     def gsc_disconnect(principal: RequestPrincipal = Depends(authenticate)):
         require_browser_principal(principal)
         require_scope(principal, "audits:write")
-        from .google_search_console import disconnect_gsc
+        from .google_search_console import (
+            disconnect_gsc, get_gsc_refresh_token,
+        )
+        settings = gsc_settings()
+        with _connect(db_path) as db:
+            refresh_token = get_gsc_refresh_token(
+                db, organization_id=principal.organization_id,
+                encryption_key=settings["encryption_key"],
+            )
+        provider_revocation = "not_connected"
+        if refresh_token:
+            try:
+                import httpx
+                revoked = httpx.post(
+                    "https://oauth2.googleapis.com/revoke",
+                    data={"token": refresh_token},
+                    headers={"Accept": "application/json"},
+                    timeout=10.0,
+                    follow_redirects=False,
+                )
+                revoked.raise_for_status()
+                provider_revocation = "confirmed"
+            except Exception:
+                # Local disconnection must still complete if Google is unreachable.
+                # The response tells the user that provider-side revocation needs follow-up.
+                provider_revocation = "not_confirmed"
         with _connect(db_path) as db:
             removed = disconnect_gsc(db, organization_id=principal.organization_id)
             if removed:
                 record_tenant_event(
                     db, principal, action="integration.google_search_console.disconnected",
                     resource_type="integration", resource_id="google_search_console",
+                    metadata={"provider_revocation": provider_revocation},
                 )
-        return {"disconnected": removed}
+        return {"disconnected": removed, "provider_revocation": provider_revocation}
 
     @app.get("/v1/events", dependencies=auth)
     def list_activity_events(
