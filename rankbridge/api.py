@@ -567,6 +567,9 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         require_scope(principal, "audits:write")
         clause, params = project_filter(principal)
         with _connect(db_path) as db:
+            # Serialize quota checks with queue insertion so concurrent requests
+            # cannot exceed a workspace or server budget.
+            db.execute("BEGIN IMMEDIATE")
             project = db.execute(
                 "SELECT id, base_url, organization_id FROM projects WHERE id = ?" + clause,
                 (project_id, *params),
