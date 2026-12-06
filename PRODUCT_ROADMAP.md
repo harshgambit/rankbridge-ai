@@ -89,7 +89,8 @@ remain required before public SaaS exposure.
 - [x] Per-tenant active queue limits, concurrent worker caps and rolling 30-day requested crawl-page budgets.
 - [ ] Redis-backed or managed queue for multi-host deployments, idempotency keys and distributed locking.
 - [x] Tenant-scoped job cancellation for queued and running audits, including dashboard control and activity logging.
-- [ ] Progress events and retention policies.
+- [x] Durable latest-state audit progress snapshots, tenant-scoped polling API and dashboard updates; last known counters survive expired-lease recovery.
+- [ ] Live progress event streaming and retention policies.
 - Network-level egress restrictions to mitigate SSRF/DNS rebinding; no redirects,
   private/reserved IPs or cloud metadata access.
 - Observability, alerting, backups and disaster recovery.
