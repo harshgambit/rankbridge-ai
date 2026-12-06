@@ -3884,6 +3884,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             )
             if token is None:
                 raise HTTPException(status_code=404, detail="Google Search Console is not connected.")
+            db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
                 """SELECT id, enabled FROM gsc_sync_schedules
                    WHERE organization_id = ? AND site_url = ? AND dimension = ?""",
