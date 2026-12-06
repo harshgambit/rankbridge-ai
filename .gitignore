@@ -9,3 +9,6 @@ build/
 rankbridge-report.json
 rankbridge-report.html
 .env
+
+*.sqlite3
+*.db
