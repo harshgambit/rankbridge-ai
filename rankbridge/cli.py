@@ -9,6 +9,7 @@ from .analyzer import build_report
 from .report import write_html, write_json
 from .fixes import build_fix_plan, write_fix_plan
 from .models import AuditReport
+from .visibility import import_visibility_csv
 
 app = typer.Typer(help="Audit a website for technical SEO and answer-readiness signals.")
 console = Console()
@@ -82,3 +83,21 @@ def version():
 
 if __name__ == "__main__":
     app()
+
+
+@app.command()
+def visibility(
+    input_file: Path = typer.Argument(..., exists=True, readable=True, help="Search Console performance CSV export."),
+    output_file: Path = typer.Option(Path("rankbridge-visibility.json"), "--output", help="Output JSON path."),
+):
+    """Summarize imported Search Console query or page performance metrics."""
+    try:
+        report = import_visibility_csv(input_file)
+        output_file.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+    except (ValueError, OSError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    console.print(f"Imported {report.rows_imported} row(s) · rejected {report.rows_rejected}")
+    console.print(f"Clicks {report.clicks:g} · impressions {report.impressions:g} · CTR {report.ctr:.2%}")
+    console.print(f"Impression-weighted average position {report.average_position:.2f}")
+    console.print(f"Saved {output_file}")
+    console.print("These are imported Search Console metrics, not RankBridge heuristic scores.")
