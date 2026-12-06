@@ -1,9 +1,9 @@
-"""Tenant identity primitives for the future hosted RankBridge service.
+"""Tenant identity, API-key and organization-scoped authorization primitives.
 
-This module establishes storage and key-management primitives only. The current
-single-operator API does not yet authenticate requests with tenant keys; do not
-expose it as a multi-tenant service until every route is tenant-scoped.
+Identity-provider subjects must be verified by a trusted external login flow
+before provisioning. This module does not implement login or browser sessions.
 """
+
 from __future__ import annotations
 
 import hashlib

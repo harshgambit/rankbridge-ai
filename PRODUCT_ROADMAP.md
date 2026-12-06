@@ -114,3 +114,8 @@ actor, target, before/after, timestamp, result and rollback reference.
 A phase is not production-ready solely because CI passes. Required gates include
 security review, dependency updates, migration testing, tenant isolation tests,
 operational runbooks and verified deployment configuration.
+
+
+### Tenant activity audit log
+
+The API records tenant-scoped `project.created` and `audit.queued` events and exposes `GET /v1/events` to callers with `audits:read`. Events contain resource identifiers and minimal metadata only; API secrets are never recorded. Operator-key activity is intentionally not attributed to a tenant because the operator key is global.

@@ -63,7 +63,7 @@ AEO heuristics are advisory, not a measure of whether an AI system will cite a p
 
 ## Project status
 
-Early MVP currently includes a Python CLI and SDK, bounded crawler, sitemap and robots diagnostics, deterministic technical SEO/AEO checks, JSON/HTML reports, preview-only remediation plans, JSON-LD structural analysis, an authenticated self-hosted FastAPI service with SQLite project/audit history and bounded in-process jobs, and an optional stdio MCP server. The API is single-operator and self-hosted; it is not production multi-tenant SaaS. JavaScript rendering, hosted dashboard, domain ownership verification, durable distributed workers, Google Search Console/Bing integrations, CMS integrations, and approved fix execution are not implemented yet.
+Early MVP currently includes a Python CLI and SDK, bounded crawler, sitemap and robots diagnostics, deterministic technical SEO/AEO checks, JSON/HTML reports, preview-only remediation plans, JSON-LD structural analysis, an authenticated self-hosted FastAPI service with SQLite project/audit history and bounded in-process jobs, and an optional stdio MCP server. The API now supports organization-scoped API keys and activity history, but remains a self-hosted MVP rather than production SaaS. JavaScript rendering, hosted dashboard, domain ownership verification, durable distributed workers, Google Search Console/Bing integrations, CMS integrations, and approved fix execution are not implemented yet.
 
 ## Development
 
@@ -126,6 +126,7 @@ Open `http://127.0.0.1:8000/dashboard` after starting the API. Enter the configu
 
 The API provides:
 - `GET /health` — public health check
+- `GET /v1/events` — tenant-scoped activity history (requires `audits:read`)
 - `POST /v1/projects` and `GET /v1/projects` — create/list projects
 - `POST /v1/projects/{project_id}/audits` — queue a bounded read-only audit
 - `GET /v1/audits/{audit_id}` — inspect job status and completed report
