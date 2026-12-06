@@ -92,6 +92,57 @@
     }
   }
 
+  async function loadWordPressStatus() {
+    if (!csrfToken) return;
+    try {
+      const status = await request("/v1/integrations/wordpress");
+      $("#wordpress-connect-form").hidden = true;
+      $("#wordpress-connected").hidden = false;
+      $("#wordpress-account-status").textContent =
+        status.wp_user_name + " · " + status.site_url + " · " +
+        (status.write_capable
+          ? "This WordPress account has write capabilities; RankBridge still uses read-only requests."
+          : "Read-only account capabilities detected.");
+      await loadWordPressContent();
+    } catch (error) {
+      $("#wordpress-connected").hidden = true;
+      $("#wordpress-connect-form").hidden = false;
+      if (!error.message.includes("not connected")) {
+        showMessage("#wordpress-message", error.message, true);
+      }
+    }
+  }
+
+  async function loadWordPressContent() {
+    const root = $("#wordpress-content-list");
+    try {
+      const type = $("#wordpress-content-type").value;
+      const result = await request(
+        "/v1/integrations/wordpress/content?content_type=" + encodeURIComponent(type) +
+        "&page=1&per_page=20"
+      );
+      root.replaceChildren();
+      if (!result.items.length) {
+        root.append(node("p", "empty-state", "No published " + type + " were returned."));
+        return;
+      }
+      result.items.forEach((item) => {
+        const card = node("article", "wordpress-content-card");
+        card.append(
+          node("strong", "", item.title || "(Untitled)"),
+          node("p", "muted", item.slug || ""),
+          node("p", "", item.excerpt || "No excerpt.")
+        );
+        root.append(card);
+      });
+      showMessage("#wordpress-message",
+        "Loaded " + result.items.length + " published " + type + " · " +
+        result.total + " total on the WordPress site.");
+    } catch (error) {
+      showMessage("#wordpress-message", error.message, true);
+    }
+  }
+
   function defaultGscDates() {
     const end = new Date();
     end.setUTCDate(end.getUTCDate() - 3);
@@ -552,6 +603,7 @@
       await loadVisibilityImports();
       defaultGscDates();
       await loadGscIntegration();
+      await loadWordPressStatus();
       const params = new URLSearchParams(window.location.search);
       if (params.get("gsc") === "connected") {
         showMessage("#gsc-connect-message", "Google Search Console connected successfully.");
@@ -570,12 +622,51 @@
       await loadProjects();
       await loadVisibilityImports();
       $("#gsc-panel").hidden = true;
+      $("#wordpress-panel").hidden = true;
       connectPanel.hidden = true;
       workspace.hidden = false;
       input.value = "";
     } catch (error) {
       apiKey = "";
       showMessage("#connect-message", error.message, true);
+    }
+  });
+
+  $("#wordpress-connect-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = event.currentTarget.querySelector("button[type=submit]");
+    button.disabled = true;
+    try {
+      await request("/v1/integrations/wordpress/connect", {
+        method: "POST",
+        body: JSON.stringify({
+          site_url: $("#wordpress-site-url").value.trim(),
+          username: $("#wordpress-username").value.trim(),
+          application_password: $("#wordpress-app-password").value
+        })
+      });
+      event.currentTarget.reset();
+      showMessage("#wordpress-message", "WordPress connected. Loading published content…");
+      await loadWordPressStatus();
+    } catch (error) {
+      showMessage("#wordpress-message", error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  $("#wordpress-load-content").addEventListener("click", loadWordPressContent);
+  $("#wordpress-content-type").addEventListener("change", loadWordPressContent);
+  $("#wordpress-disconnect-button").addEventListener("click", async () => {
+    try {
+      const result = await request("/v1/integrations/wordpress", {method: "DELETE"});
+      $("#wordpress-connected").hidden = true;
+      $("#wordpress-connect-form").hidden = false;
+      showMessage("#wordpress-message", result.provider_revocation === "manual_required"
+        ? "Disconnected locally. Delete the Application Password from the WordPress user's Profile to revoke it at WordPress."
+        : "WordPress disconnected.");
+    } catch (error) {
+      showMessage("#wordpress-message", error.message, true);
     }
   });
 

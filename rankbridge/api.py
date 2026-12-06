@@ -28,6 +28,7 @@ from .tenancy import authenticate_tenant_api_key, create_organization, initializ
 from .visibility import build_visibility_report
 from .google_search_console import initialize_gsc_schema
 from .fixes import build_fix_plan
+from .wordpress import initialize_wordpress_schema
 
 
 ALL_SCOPES = frozenset({"projects:read", "projects:write", "audits:read", "audits:write"})
@@ -120,6 +121,34 @@ class GSCAnalyticsCompare(GSCAnalyticsSync):
         return self
 
 
+class WordPressConnect(BaseModel):
+    site_url: str = Field(min_length=10, max_length=2048)
+    username: str = Field(min_length=1, max_length=120)
+    application_password: str = Field(min_length=20, max_length=256)
+
+    @field_validator("site_url")
+    @classmethod
+    def normalize_site_url(cls, value: str) -> str:
+        from .wordpress import normalize_wordpress_site_url
+        return normalize_wordpress_site_url(value)
+
+    @field_validator("username")
+    @classmethod
+    def normalize_username(cls, value: str) -> str:
+        username = value.strip()
+        if not username:
+            raise ValueError("WordPress username is required.")
+        return username
+
+    @field_validator("application_password")
+    @classmethod
+    def normalize_application_password(cls, value: str) -> str:
+        password = "".join(value.split())
+        if len(password) < 20:
+            raise ValueError("WordPress Application Password appears too short.")
+        return password
+
+
 class FixDecisionUpdate(BaseModel):
     proposal_id: str = Field(min_length=24, max_length=24, pattern="^[a-f0-9]{24}$")
     decision: Literal["approved", "rejected", "pending"]
@@ -177,6 +206,7 @@ def _initialize_database(db_path: str) -> None:
         initialize_tenant_schema(db)
         initialize_browser_auth_schema(db)
         initialize_gsc_schema(db)
+        initialize_wordpress_schema(db)
         db.execute("""
             CREATE TABLE IF NOT EXISTS gsc_syncs (
                 id TEXT PRIMARY KEY,
@@ -1450,6 +1480,182 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             "audit_id": audit_id,
             "created_at": row["created_at"],
             "analysis": json.loads(row["analysis_json"]),
+        }
+
+    def wordpress_encryption_key() -> str:
+        key = os.getenv("RANKBRIDGE_TOKEN_ENCRYPTION_KEY", "")
+        if not key:
+            raise HTTPException(
+                status_code=503,
+                detail="WordPress integration is not configured. Set RANKBRIDGE_TOKEN_ENCRYPTION_KEY.",
+            )
+        try:
+            from .wordpress import _key
+            _key(key)
+        except ValueError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return key
+
+    @app.post("/v1/integrations/wordpress/connect", status_code=201, dependencies=auth)
+    def wordpress_connect(
+        payload: WordPressConnect,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        try:
+            validate_public_url(payload.site_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        encryption_key = wordpress_encryption_key()
+        import httpx
+        try:
+            response = httpx.get(
+                payload.site_url + "/wp-json/wp/v2/users/me",
+                params={"context": "edit"},
+                auth=(payload.username, payload.application_password),
+                headers={"Accept": "application/json", "User-Agent": "RankBridgeAI/0.2"},
+                timeout=10.0,
+                follow_redirects=False,
+            )
+            response.raise_for_status()
+            user = response.json()
+            user_id = user.get("id")
+            user_name = user.get("name")
+            roles = user.get("roles", [])
+            capabilities = user.get("capabilities", {})
+            if not isinstance(user_id, int) or not isinstance(user_name, str):
+                raise ValueError("WordPress user profile response is incomplete.")
+            if not isinstance(roles, list) or not all(isinstance(role, str) for role in roles):
+                roles = []
+            if not isinstance(capabilities, dict):
+                capabilities = {}
+            capabilities = {
+                str(name): bool(value)
+                for name, value in capabilities.items()
+                if isinstance(name, str) and isinstance(value, (bool, int))
+            }
+            with _connect(db_path) as db:
+                from .wordpress import save_wordpress_connection
+                save_wordpress_connection(
+                    db, organization_id=principal.organization_id,
+                    site_url=payload.site_url, username=payload.username,
+                    application_password=payload.application_password,
+                    wp_user_id=user_id, wp_user_name=user_name, roles=roles,
+                    capabilities=capabilities, encryption_key=encryption_key,
+                )
+                record_tenant_event(
+                    db, principal, action="integration.wordpress.connected",
+                    resource_type="integration", resource_id="wordpress",
+                    metadata={"site_url": payload.site_url, "wp_user_id": user_id},
+                )
+            from .wordpress import get_wordpress_connection_metadata
+            with _connect(db_path) as db:
+                metadata = get_wordpress_connection_metadata(
+                    db, organization_id=principal.organization_id,
+                )
+            return {"connected": True, **metadata}
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(
+                status_code=502,
+                detail="WordPress connection failed. Verify the site URL, username and Application Password.",
+            )
+
+    @app.get("/v1/integrations/wordpress", dependencies=auth)
+    def wordpress_status(principal: RequestPrincipal = Depends(authenticate)):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:read")
+        from .wordpress import get_wordpress_connection_metadata
+        with _connect(db_path) as db:
+            metadata = get_wordpress_connection_metadata(
+                db, organization_id=principal.organization_id,
+            )
+        if metadata is None:
+            raise HTTPException(status_code=404, detail="WordPress is not connected.")
+        return {"connected": True, **metadata}
+
+    @app.get("/v1/integrations/wordpress/content", dependencies=auth)
+    def wordpress_content(
+        content_type: Literal["posts", "pages"] = "posts",
+        page: int = 1,
+        per_page: int = 20,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:read")
+        if page < 1 or page > 1000 or per_page < 1 or per_page > 50:
+            raise HTTPException(status_code=422, detail="page must be 1-1000 and per_page must be 1-50.")
+        encryption_key = wordpress_encryption_key()
+        from .wordpress import get_wordpress_connection
+        with _connect(db_path) as db:
+            connection = get_wordpress_connection(
+                db, organization_id=principal.organization_id,
+                encryption_key=encryption_key,
+            )
+        if connection is None:
+            raise HTTPException(status_code=404, detail="WordPress is not connected.")
+        try:
+            validate_public_url(connection.site_url)
+            import httpx
+            response = httpx.get(
+                connection.site_url + "/wp-json/wp/v2/" + content_type,
+                params={
+                    "context": "view", "status": "publish",
+                    "per_page": per_page, "page": page,
+                    "_fields": "id,date,modified,slug,status,link,title,excerpt",
+                },
+                auth=(connection.username, connection.application_password),
+                headers={"Accept": "application/json", "User-Agent": "RankBridgeAI/0.2"},
+                timeout=10.0,
+                follow_redirects=False,
+            )
+            response.raise_for_status()
+            entries = response.json()
+            from bs4 import BeautifulSoup
+            items = []
+            for entry in entries:
+                title_html = entry.get("title", {}).get("rendered", "")
+                excerpt_html = entry.get("excerpt", {}).get("rendered", "")
+                items.append({
+                    "id": entry.get("id"),
+                    "date": entry.get("date"),
+                    "modified": entry.get("modified"),
+                    "slug": entry.get("slug"),
+                    "status": entry.get("status"),
+                    "link": entry.get("link"),
+                    "title": BeautifulSoup(title_html, "html.parser").get_text(" ", strip=True),
+                    "excerpt": BeautifulSoup(excerpt_html, "html.parser").get_text(" ", strip=True),
+                })
+            return {
+                "site_url": connection.site_url,
+                "content_type": content_type,
+                "page": page,
+                "per_page": per_page,
+                "total": int(response.headers.get("X-WP-Total", "0")),
+                "total_pages": int(response.headers.get("X-WP-TotalPages", "0")),
+                "items": items,
+                "read_only": True,
+            }
+        except Exception:
+            raise HTTPException(status_code=502, detail="Could not read published WordPress content.")
+
+    @app.delete("/v1/integrations/wordpress", dependencies=auth)
+    def wordpress_disconnect(principal: RequestPrincipal = Depends(authenticate)):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        from .wordpress import disconnect_wordpress
+        with _connect(db_path) as db:
+            removed = disconnect_wordpress(db, organization_id=principal.organization_id)
+            if removed:
+                record_tenant_event(
+                    db, principal, action="integration.wordpress.disconnected",
+                    resource_type="integration", resource_id="wordpress",
+                )
+        return {
+            "disconnected": removed,
+            "provider_revocation": "manual_required" if removed else "not_connected",
         }
 
     def oidc_settings():

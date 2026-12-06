@@ -1,0 +1,185 @@
+import base64
+import secrets
+from types import SimpleNamespace
+
+import httpx
+from fastapi.testclient import TestClient
+
+from rankbridge import api
+from rankbridge.browser_auth import create_browser_session
+from rankbridge.tenancy import create_organization
+
+
+API_KEY = "wordpress-route-test-key-with-24-chars"
+ENCRYPTION_KEY = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
+
+
+def make_client(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_COOKIE_SECURE", "false")
+    monkeypatch.setenv("RANKBRIDGE_TOKEN_ENCRYPTION_KEY", ENCRYPTION_KEY)
+    monkeypatch.setattr(api, "validate_public_url", lambda url: url)
+    application = api.create_app(
+        api_key=API_KEY,
+        database_path=str(tmp_path / "wordpress-routes.sqlite3"),
+    )
+    return TestClient(application)
+
+
+def browser_identity(client, subject):
+    with api._connect(client.app.state.database_path) as db:
+        organization_id, user_id = create_organization(
+            db, name=subject, identity_provider="test-idp", external_subject=subject,
+        )
+        session, token = create_browser_session(
+            db, user_id=user_id, organization_id=organization_id,
+        )
+    return organization_id, session, {
+        "rb_session": token,
+        "rb_csrf": session.csrf_token,
+    }
+
+
+def test_wordpress_connect_list_content_and_disconnect(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    organization_id, session, cookies = browser_identity(client, "wp-owner")
+
+    def fake_get(url, **kwargs):
+        if url.endswith("/wp-json/wp/v2/users/me"):
+            assert kwargs["auth"] == ("reviewer", "generatedapplicationpassword")
+            assert kwargs["params"] == {"context": "edit"}
+            return SimpleNamespace(
+                raise_for_status=lambda: None,
+                json=lambda: {
+                    "id": 42, "name": "Site Reviewer", "roles": ["administrator"],
+                    "capabilities": {"read": True, "edit_posts": True, "manage_options": True},
+                },
+            )
+        assert url.endswith("/wp-json/wp/v2/posts")
+        assert kwargs["params"]["context"] == "view"
+        assert kwargs["params"]["status"] == "publish"
+        return SimpleNamespace(
+            raise_for_status=lambda: None,
+            headers={"X-WP-Total": "1", "X-WP-TotalPages": "1"},
+            json=lambda: [{
+                "id": 7, "date": "2026-12-01T00:00:00", "modified": "2026-12-02T00:00:00",
+                "slug": "seo-basics", "status": "publish",
+                "link": "https://example.com/seo-basics/",
+                "title": {"rendered": "<strong>SEO</strong> &amp; AI"},
+                "excerpt": {"rendered": "<p>A safe excerpt.</p>"},
+            }],
+        )
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    connected = client.post(
+        "/v1/integrations/wordpress/connect",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={
+            "site_url": "https://example.com/",
+            "username": "reviewer",
+            "application_password": "generated application password",
+        },
+    )
+    assert connected.status_code == 201
+    assert connected.json()["connected"] is True
+    assert connected.json()["wp_user_id"] == 42
+    assert connected.json()["write_capable"] is True
+
+    with api._connect(client.app.state.database_path) as db:
+        encrypted = db.execute(
+            "SELECT encrypted_application_password FROM wordpress_connections WHERE organization_id = ?",
+            (organization_id,),
+        ).fetchone()[0]
+    assert b"generatedapplicationpassword" not in encrypted
+
+    status = client.get("/v1/integrations/wordpress", cookies=cookies)
+    assert status.status_code == 200
+    assert status.json()["site_url"] == "https://example.com"
+
+    content = client.get(
+        "/v1/integrations/wordpress/content",
+        params={"content_type": "posts", "page": 1, "per_page": 10},
+        cookies=cookies,
+    )
+    assert content.status_code == 200
+    assert content.json()["total"] == 1
+    assert content.json()["items"][0]["title"] == "SEO & AI"
+    assert content.json()["items"][0]["excerpt"] == "A safe excerpt."
+    assert content.json()["read_only"] is True
+
+    disconnected = client.delete(
+        "/v1/integrations/wordpress",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert disconnected.status_code == 200
+    assert disconnected.json() == {
+        "disconnected": True,
+        "provider_revocation": "manual_required",
+    }
+
+
+def test_wordpress_connect_requires_browser_session(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    response = client.post(
+        "/v1/integrations/wordpress/connect",
+        headers={"Authorization": f"Bearer {API_KEY}"},
+        json={
+            "site_url": "https://example.com",
+            "username": "reviewer",
+            "application_password": "generatedapplicationpassword",
+        },
+    )
+    assert response.status_code == 403
+
+
+def test_wordpress_rejects_non_https_and_missing_encryption_key(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    _, session, cookies = browser_identity(client, "wp-invalid")
+    invalid = client.post(
+        "/v1/integrations/wordpress/connect",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={
+            "site_url": "http://example.com",
+            "username": "reviewer",
+            "application_password": "generatedapplicationpassword",
+        },
+    )
+    assert invalid.status_code == 422
+
+    monkeypatch.delenv("RANKBRIDGE_TOKEN_ENCRYPTION_KEY", raising=False)
+    unavailable = client.get("/v1/integrations/wordpress/content", cookies=cookies)
+    assert unavailable.status_code == 503
+
+
+def test_wordpress_connection_is_tenant_scoped(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    organization_a, session_a, cookies_a = browser_identity(client, "wp-tenant-a")
+    _, _, cookies_b = browser_identity(client, "wp-tenant-b")
+
+    def fake_get(url, **kwargs):
+        return SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {
+                "id": 3, "name": "Reviewer", "roles": ["subscriber"],
+                "capabilities": {"read": True},
+            },
+        )
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    connected = client.post(
+        "/v1/integrations/wordpress/connect",
+        cookies=cookies_a,
+        headers={"X-CSRF-Token": session_a.csrf_token},
+        json={
+            "site_url": "https://tenant-a.example",
+            "username": "reader",
+            "application_password": "tenantapasswordlongenough",
+        },
+    )
+    assert connected.status_code == 201
+    assert connected.json()["wp_user_id"] == 3
+
+    assert client.get("/v1/integrations/wordpress", cookies=cookies_b).status_code == 404
+    assert client.get("/v1/integrations/wordpress/content", cookies=cookies_b).status_code == 404

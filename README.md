@@ -351,3 +351,26 @@ For a completed audit, the dashboard can load a vetted remediation plan with
 `POST /v1/audits/{audit_id}/fix-decisions`. Decisions are tenant-scoped and
 written to the activity log. Approving a proposal only records permission for
 future implementation; it does not change a website, CMS, file or metadata.
+
+
+## Read-only WordPress connection (optional)
+
+The dashboard can connect a WordPress site using a WordPress Application
+Password. Create a dedicated low-permission WordPress user (ideally a custom
+read-only role) and generate an Application Password from that user's profile.
+Configure the server-side `RANKBRIDGE_TOKEN_ENCRYPTION_KEY` using the same
+32-byte URL-safe base64 key described in the Google Search Console setup.
+
+Connect from the dashboard with the HTTPS site root, WordPress username and
+Application Password. RankBridge verifies the account through
+`/wp-json/wp/v2/users/me`, encrypts the Application Password with AES-256-GCM,
+and lists only published posts/pages using GET requests. The dashboard reports
+whether the WordPress user has write-capable roles/capabilities. Even if the
+credential is write-capable, this integration currently exposes no WordPress
+write endpoint.
+
+Disconnecting removes the encrypted credential from RankBridge. For provider
+revocation, manually delete the Application Password in WordPress under the
+connected user's Profile → Application Passwords. Never use an administrator
+account if a least-privilege read-only account is available. Production hosts
+must also enforce outbound network restrictions to mitigate DNS rebinding.

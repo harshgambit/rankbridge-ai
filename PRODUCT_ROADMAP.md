@@ -100,8 +100,9 @@ is complete and independently security-reviewed.
 
 - [x] Vetted preview-only remediation proposals from audit findings.
 - [x] Tenant-scoped approve/reject/pending decisions with activity logging.
-- [ ] CMS adapters beginning with WordPress REST API.
-- [ ] Read-only connection and preview/diff as the default.
+- [x] Read-only WordPress Application Password connection with encrypted storage and published post/page listing.
+- [ ] Preview/diff for proposed WordPress content changes.
+- [ ] CMS write adapters with scoped credentials and rollback.
 - [ ] Explicit per-action approval, least-privilege credentials and scoped writes.
 - High-risk canonical, robots, redirects, deletion and bulk content changes
   require elevated confirmation.

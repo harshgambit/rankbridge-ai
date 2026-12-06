@@ -123,3 +123,22 @@ def test_dashboard_includes_human_approval_remediation_workflow():
     assert '"/fix-decisions"' in script
     assert "Approve for future implementation" in script
     assert "No website changes were made." in script
+
+
+def test_dashboard_includes_read_only_wordpress_connection():
+    application = api.create_app(
+        api_key="dashboard-visibility-test-key-long-enough",
+        database_path=":memory:",
+    )
+    client = TestClient(application)
+    page = client.get("/dashboard")
+    assert 'id="wordpress-panel"' in page.text
+    assert 'id="wordpress-connect-form"' in page.text
+    assert 'id="wordpress-app-password"' in page.text
+    assert 'id="wordpress-content-type"' in page.text
+
+    script = client.get("/dashboard/assets/dashboard.js").text
+    assert '"/v1/integrations/wordpress/connect"' in script
+    assert '"/v1/integrations/wordpress/content?content_type="' in script
+    assert '"/v1/integrations/wordpress"' in script
+    assert "read-only requests" in script
