@@ -721,6 +721,28 @@
         details.append(node("strong", "", job.status.toUpperCase()),
           node("p", "muted", new Date(job.created_at).toLocaleString()));
         row.append(details);
+        if (job.status === "queued" || job.status === "running") {
+          const cancel = node("button", "button-secondary", "Cancel audit");
+          cancel.type = "button";
+          cancel.addEventListener("click", async () => {
+            cancel.disabled = true;
+            try {
+              const result = await request("/v1/audits/" +
+                encodeURIComponent(job.id) + "/cancel", {method: "POST"});
+              showMessage("#project-message",
+                result.status === "cancelling"
+                  ? "Cancellation requested. The active crawl will stop at its next safe completion point."
+                  : "Queued audit cancelled.");
+              await loadHistory(project);
+            } catch (error) {
+              showMessage("#project-message", error.message, true);
+              cancel.disabled = false;
+            }
+          });
+          row.append(cancel);
+        } else if (job.status === "cancelling") {
+          row.append(node("span", "muted", "Cancellation requested"));
+        }
         if (job.report) {
           const view = node("button", "button-secondary", "Open report");
           view.type = "button";

@@ -205,3 +205,39 @@ def test_worker_limits_concurrency_per_tenant_without_blocking_other_workspaces(
     )
     next_a = claim_next_job(path, worker_id="worker-a2", max_concurrent_per_tenant=1)
     assert next_a["audit_id"] == "audit-a2"
+
+
+def test_database_migrates_existing_audit_queue_with_cancellation_column(tmp_path):
+    import sqlite3
+    path = str(tmp_path / "legacy-cancel-queue.sqlite3")
+    db = sqlite3.connect(path)
+    db.executescript("""
+        CREATE TABLE projects (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, base_url TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE audits (
+            id TEXT PRIMARY KEY, project_id TEXT NOT NULL, status TEXT NOT NULL,
+            created_at TEXT NOT NULL, finished_at TEXT, report_json TEXT, error TEXT
+        );
+        CREATE TABLE audit_queue (
+            audit_id TEXT PRIMARY KEY, max_pages INTEGER NOT NULL,
+            max_depth INTEGER NOT NULL, timeout REAL NOT NULL,
+            status TEXT NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0,
+            worker_id TEXT, lease_expires_at TEXT, created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL, last_error TEXT
+        );
+        INSERT INTO projects VALUES ('p', 'Legacy', 'https://example.com', '2026-12-01T00:00:00+00:00');
+        INSERT INTO audits (id, project_id, status, created_at)
+            VALUES ('a', 'p', 'queued', '2026-12-01T00:00:00+00:00');
+        INSERT INTO audit_queue
+            (audit_id, max_pages, max_depth, timeout, status, attempt_count, created_at, updated_at)
+            VALUES ('a', 30, 2, 10, 'queued', 0, '2026-12-01T00:00:00+00:00', '2026-12-01T00:00:00+00:00');
+    """)
+    db.close()
+    api._initialize_database(path)
+    with api._connect(path) as db:
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(audit_queue)")}
+        queue = db.execute("SELECT cancel_requested FROM audit_queue WHERE audit_id = 'a'").fetchone()
+    assert "cancel_requested" in columns
+    assert queue["cancel_requested"] == 0

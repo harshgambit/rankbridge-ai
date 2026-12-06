@@ -183,3 +183,13 @@ def test_dashboard_uses_safe_text_rendering_primitives():
     assert ".innerHTML" not in script
     assert "document.write(" not in script
     assert "eval(" not in script
+
+
+def test_dashboard_history_exposes_audit_cancellation_action():
+    application = api.create_app(
+        api_key="dashboard-visibility-test-key-long-enough",
+        database_path=":memory:",
+    )
+    script = TestClient(application).get("/dashboard/assets/dashboard.js").text
+    assert '"/cancel"' in script
+    assert "Cancellation requested" in script

@@ -48,6 +48,21 @@ def claim_next_job(
         db.execute(
             """UPDATE audit_queue
                SET status = 'failed', worker_id = NULL, lease_expires_at = NULL,
+                   updated_at = ?, last_error = 'Cancelled by user.'
+               WHERE status = 'running' AND cancel_requested = 1 AND lease_expires_at < ?""",
+            (now, now),
+        )
+        db.execute(
+            """UPDATE audits SET status = 'failed', finished_at = ?, error = 'Cancelled by user.'
+               WHERE id IN (
+                 SELECT audit_id FROM audit_queue
+                 WHERE status = 'failed' AND cancel_requested = 1
+               ) AND status = 'running'""",
+            (now,),
+        )
+        db.execute(
+            """UPDATE audit_queue
+               SET status = 'failed', worker_id = NULL, lease_expires_at = NULL,
                    updated_at = ?, last_error = 'Worker lease expired after maximum attempts.'
                WHERE status = 'running' AND lease_expires_at < ? AND attempt_count >= ?""",
             (now, now, max_attempts),
@@ -66,7 +81,7 @@ def claim_next_job(
                FROM audit_queue q
                JOIN audits a ON a.id = q.audit_id
                JOIN projects p ON p.id = a.project_id
-               WHERE q.attempt_count < ?
+               WHERE q.attempt_count < ? AND q.cancel_requested = 0
                  AND (q.status = 'queued'
                       OR (q.status = 'running' AND q.lease_expires_at < ?))
                  AND (
@@ -133,7 +148,19 @@ def _heartbeat(db_path: str, audit_id: str, worker_id: str, lease_seconds: int, 
             db.close()
 
 
-def _finish_success(db_path: str, audit_id: str, worker_id: str, report_json: str) -> None:
+def _is_cancel_requested(db_path: str, audit_id: str, worker_id: str) -> bool:
+    db = _connect(db_path)
+    try:
+        row = db.execute(
+            "SELECT cancel_requested FROM audit_queue WHERE audit_id = ? AND worker_id = ? AND status = 'running'",
+            (audit_id, worker_id),
+        ).fetchone()
+        return bool(row and row["cancel_requested"])
+    finally:
+        db.close()
+
+
+def _finish_cancelled(db_path: str, audit_id: str, worker_id: str) -> None:
     now = _now()
     db = _connect(db_path)
     try:
@@ -143,6 +170,49 @@ def _finish_success(db_path: str, audit_id: str, worker_id: str, report_json: st
             (audit_id, worker_id),
         ).fetchone()
         if owner is None:
+            db.commit()
+            return
+        db.execute(
+            """UPDATE audit_queue SET status = 'failed', worker_id = NULL,
+               lease_expires_at = NULL, updated_at = ?, last_error = 'Cancelled by user.'
+               WHERE audit_id = ? AND worker_id = ?""",
+            (now, audit_id, worker_id),
+        )
+        db.execute(
+            "UPDATE audits SET status = 'failed', finished_at = ?, error = 'Cancelled by user.' WHERE id = ?",
+            (now, audit_id),
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def _finish_success(db_path: str, audit_id: str, worker_id: str, report_json: str) -> None:
+    now = _now()
+    db = _connect(db_path)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        owner = db.execute(
+            "SELECT cancel_requested FROM audit_queue WHERE audit_id = ? AND worker_id = ? AND status = 'running'",
+            (audit_id, worker_id),
+        ).fetchone()
+        if owner is None:
+            db.commit()
+            return
+        if owner["cancel_requested"]:
+            db.execute(
+                """UPDATE audit_queue SET status = 'failed', worker_id = NULL,
+                   lease_expires_at = NULL, updated_at = ?, last_error = 'Cancelled by user.'
+                   WHERE audit_id = ? AND worker_id = ?""",
+                (now, audit_id, worker_id),
+            )
+            db.execute(
+                "UPDATE audits SET status = 'failed', finished_at = ?, error = 'Cancelled by user.' WHERE id = ?",
+                (now, audit_id),
+            )
             db.commit()
             return
         db.execute(
@@ -177,10 +247,23 @@ def _finish_failure(
     try:
         db.execute("BEGIN IMMEDIATE")
         owner = db.execute(
-            "SELECT 1 FROM audit_queue WHERE audit_id = ? AND worker_id = ? AND status = 'running'",
+            "SELECT cancel_requested FROM audit_queue WHERE audit_id = ? AND worker_id = ? AND status = 'running'",
             (audit_id, worker_id),
         ).fetchone()
         if owner is None:
+            db.commit()
+            return
+        if owner["cancel_requested"]:
+            db.execute(
+                """UPDATE audit_queue SET status = 'failed', worker_id = NULL,
+                   lease_expires_at = NULL, updated_at = ?, last_error = 'Cancelled by user.'
+                   WHERE audit_id = ? AND worker_id = ?""",
+                (now, audit_id, worker_id),
+            )
+            db.execute(
+                "UPDATE audits SET status = 'failed', finished_at = ?, error = 'Cancelled by user.' WHERE id = ?",
+                (now, audit_id),
+            )
             db.commit()
             return
         db.execute(
@@ -229,7 +312,10 @@ def process_next_job(
     heartbeat.start()
     try:
         report = audit_function(job["target"], job["options"])
-        _finish_success(db_path, job["audit_id"], worker, report.model_dump_json())
+        if _is_cancel_requested(db_path, job["audit_id"], worker):
+            _finish_cancelled(db_path, job["audit_id"], worker)
+        else:
+            _finish_success(db_path, job["audit_id"], worker, report.model_dump_json())
     except Exception:
         _finish_failure(
             db_path, job["audit_id"], worker, job["attempt_count"],
