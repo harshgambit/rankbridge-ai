@@ -164,6 +164,40 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             ).fetchall()
         return [ProjectRead(**dict(row)) for row in rows]
 
+    @app.get("/v1/projects/{project_id}", response_model=ProjectRead, dependencies=auth)
+    def get_project(project_id: str):
+        with _connect(db_path) as db:
+            row = db.execute(
+                "SELECT id, name, base_url, created_at FROM projects WHERE id = ?",
+                (project_id,),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Project not found.")
+        return ProjectRead(**dict(row))
+
+    @app.get("/v1/projects/{project_id}/audits", response_model=list[AuditRead], dependencies=auth)
+    def list_project_audits(project_id: str, limit: int = 25, offset: int = 0):
+        if limit < 1 or limit > 100 or offset < 0:
+            raise HTTPException(status_code=422, detail="limit must be 1-100 and offset must be non-negative.")
+        with _connect(db_path) as db:
+            exists = db.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone()
+            if exists is None:
+                raise HTTPException(status_code=404, detail="Project not found.")
+            rows = db.execute(
+                "SELECT id, project_id, status, created_at, finished_at, report_json, error "
+                "FROM audits WHERE project_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                (project_id, limit, offset),
+            ).fetchall()
+        return [
+            AuditRead(
+                id=row["id"], project_id=row["project_id"], status=row["status"],
+                created_at=row["created_at"], finished_at=row["finished_at"],
+                report=json.loads(row["report_json"]) if row["report_json"] else None,
+                error=row["error"],
+            )
+            for row in rows
+        ]
+
     @app.post(
         "/v1/projects/{project_id}/audits",
         response_model=AuditRead,
@@ -177,6 +211,11 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             ).fetchone()
             if project is None:
                 raise HTTPException(status_code=404, detail="Project not found.")
+            active = db.execute(
+                "SELECT COUNT(*) FROM audits WHERE status IN ('queued', 'running')"
+            ).fetchone()[0]
+            if active >= 3:
+                raise HTTPException(status_code=429, detail="Audit queue is full; retry after a job finishes.")
             audit_id = str(uuid.uuid4())
             created_at = _now()
             db.execute(
