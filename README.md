@@ -439,4 +439,8 @@ retries are blocked and the execution is marked for manual reconciliation.
 A verified apply stores the before/after snapshot. A separately confirmed
 rollback restores the previous title/excerpt only if the post still matches
 RankBridge's applied version; newer editor changes cause rollback to be blocked.
+Write mode is restricted to posts authored by the connected WordPress user.
+WordPress does not provide an atomic compare-and-swap for these fields, so
+concurrent editor changes during the final read/write window remain a residual
+race; use this only with a dedicated account and maintenance discipline.
 Content/body, status, metadata plugins and page records are not modified.
