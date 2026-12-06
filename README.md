@@ -63,7 +63,7 @@ AEO heuristics are advisory, not a measure of whether an AI system will cite a p
 
 ## Project status
 
-RankBridge AI includes a Python CLI and SDK, bounded crawler, sitemap and robots diagnostics, deterministic technical SEO/AEO checks, JSON/HTML reports, preview-only remediation plans, JSON-LD structural analysis, an authenticated self-hosted FastAPI dashboard, organization-scoped API keys and activity history, durable SQLite-backed audit jobs with a dedicated worker, Google Search Console integration, and approval-controlled WordPress title/excerpt updates. It remains a self-hosted single-node product rather than production SaaS. JavaScript rendering, DNS TXT verification, multi-host distributed workers, Bing Webmaster Tools, broader CMS adapters, billing and hosted SaaS operations remain planned.
+RankBridge AI includes a Python CLI and SDK, bounded crawler, sitemap and robots diagnostics, deterministic technical SEO/AEO checks, JSON/HTML reports, preview-only remediation plans, JSON-LD structural analysis, an authenticated self-hosted FastAPI dashboard, organization-scoped API keys and activity history, durable SQLite-backed audit jobs with a dedicated worker, Google Search Console integration, and approval-controlled WordPress title/excerpt updates. It remains a self-hosted single-node product rather than production SaaS. JavaScript rendering, multi-host distributed workers, Bing Webmaster Tools, broader CMS adapters, billing and hosted SaaS operations remain planned.
 
 ## Development
 
@@ -504,16 +504,18 @@ architecture before running multiple worker hosts.
 
 ## Project domain ownership verification
 
-Project owners can request an HTTPS file challenge for the exact hostname in
-the project URL. RankBridge returns a one-time token and a path under
-`/.well-known/rankbridge-verification/`; publish the token as the exact UTF-8
-file contents, then call the verify endpoint. Challenges expire after 24 hours,
-and creating a new challenge invalidates older pending challenges. Tokens are
-stored only as SHA-256 hashes and are returned only when first created.
-Verification requests do not follow redirects, require a public HTTPS host and
-limit the response body to 512 bytes. This proves control of that hostname at
-verification time; it does not prove search-engine ownership or guarantee
-future control. DNS TXT verification remains a possible alternative.
+Project owners can verify the exact project hostname using either an HTTPS
+file challenge or a DNS TXT challenge. HTTPS file verification uses a path
+under `/.well-known/rankbridge-verification/`; DNS verification uses the TXT
+record name `_rankbridge-verification.<hostname>`. Publish the one-time token
+as the exact file contents or TXT value, then call the verify endpoint.
+Challenges expire after 24 hours, and creating a new challenge invalidates
+older pending challenges. Tokens are stored only as SHA-256 hashes and are
+returned only when first created. HTTPS requests do not follow redirects,
+require a public HTTPS host and limit the response body to 512 bytes. DNS
+verification may require time for propagation. Both methods prove control of
+that hostname at verification time; they do not prove search-engine ownership
+or guarantee future control.
 
 ## Scheduled Google Search Console refresh
 
