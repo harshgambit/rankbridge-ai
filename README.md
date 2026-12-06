@@ -471,3 +471,24 @@ same persistent volume. For local development, start `rankbridge-api` first, the
 `RANKBRIDGE_DATABASE_PATH`). This is a single-node SQLite queue,
 not a horizontally scalable multi-host queue; use a managed queue/database
 architecture before running multiple worker hosts.
+
+
+## Tenant audit limits
+
+The self-hosted API applies independent safety limits:
+
+- `RANKBRIDGE_GLOBAL_MAX_ACTIVE_AUDITS` caps queued/running audits across the
+  whole instance (default 20).
+- `RANKBRIDGE_TENANT_MAX_ACTIVE_AUDITS` caps queued/running audits in one
+  workspace (default 3).
+- `RANKBRIDGE_TENANT_MAX_CONCURRENT_AUDITS` limits simultaneously running
+  audits per workspace (default 1); the worker skips a busy workspace and can
+  continue with another tenant's queued work.
+- `RANKBRIDGE_TENANT_MONTHLY_PAGE_BUDGET` caps requested crawl pages over a
+  rolling 30-day window per workspace (default 1,000). It sums each audit's
+  requested `max_pages`, not actual pages crawled. Set it to `0` to disable
+  this quota.
+
+These are conservative self-hosted guardrails, not billing metering. The global
+cap protects the host; tenant caps prevent one workspace from monopolizing
+queue capacity.
