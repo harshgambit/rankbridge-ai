@@ -16,7 +16,9 @@ class AuditOptions(BaseModel):
     discover_sitemaps: bool = True
 
 
-def audit_site(url: str, options: AuditOptions | None = None) -> AuditReport:
+def audit_site(
+    url: str, options: AuditOptions | None = None, *, progress_callback=None,
+) -> AuditReport:
     """Crawl and analyze a public website, returning a structured report.
 
     The function is synchronous and performs read-only HTTP requests. It never
@@ -24,12 +26,19 @@ def audit_site(url: str, options: AuditOptions | None = None) -> AuditReport:
     authentication, tenant isolation and network-level egress controls.
     """
     settings = options or AuditOptions()
+    if progress_callback:
+        progress_callback({"stage": "discovering_sitemap", "pages_crawled": 0,
+                           "pages_skipped": 0, "pages_discovered": None})
     sitemap_urls = discover_sitemap(url, timeout=settings.timeout) if settings.discover_sitemaps else []
     crawler = SiteCrawler(
         max_pages=settings.max_pages,
         max_depth=settings.max_depth,
         timeout=settings.timeout,
+        progress_callback=progress_callback,
     )
     pages, skipped, notes = crawler.crawl(url, seed_urls=sitemap_urls)
     notes.append(f"Seeded crawl with {len(sitemap_urls)} same-host sitemap URL(s).")
+    if progress_callback:
+        progress_callback({"stage": "analyzing", "pages_crawled": len(pages),
+                           "pages_skipped": skipped, "pages_discovered": len(pages)})
     return build_report(url, pages, skipped, notes, sitemap_urls, crawler.diagnostics)
