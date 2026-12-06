@@ -339,6 +339,7 @@
         aiButton.disabled = true;
         aiButton.textContent = "Analyzing…";
         aiMessage.textContent = "";
+        aiMessage.classList.remove("error");
         try {
           const created = await request("/v1/audits/" + encodeURIComponent(auditId) + "/analyze-ai", {
             method: "POST"
