@@ -3889,6 +3889,18 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                    WHERE organization_id = ? AND site_url = ? AND dimension = ?""",
                 (principal.organization_id, payload.site_url, payload.dimension),
             ).fetchone()
+            max_schedules = max(1, min(
+                50, int(os.getenv("RANKBRIDGE_TENANT_MAX_GSC_SCHEDULES", "5"))
+            ))
+            active_schedules = db.execute(
+                "SELECT COUNT(*) FROM gsc_sync_schedules WHERE organization_id = ? AND enabled = 1",
+                (principal.organization_id,),
+            ).fetchone()[0]
+            if existing is None and active_schedules >= max_schedules:
+                raise HTTPException(
+                    status_code=429,
+                    detail="This workspace has reached its active Search Console schedule limit.",
+                )
             schedule_id = existing["id"] if existing else str(uuid.uuid4())
             if existing:
                 db.execute(
