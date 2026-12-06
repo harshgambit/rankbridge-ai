@@ -113,6 +113,15 @@ def claim_next_job(
             "UPDATE audits SET status = 'running', finished_at = NULL, error = NULL WHERE id = ?",
             (row["audit_id"],),
         )
+        db.execute(
+            """INSERT INTO audit_progress
+               (audit_id, stage, pages_crawled, pages_skipped, pages_discovered, updated_at)
+               VALUES (?, 'starting', 0, 0, NULL, ?)
+               ON CONFLICT(audit_id) DO UPDATE SET
+                 stage = 'starting', pages_crawled = 0, pages_skipped = 0,
+                 pages_discovered = NULL, updated_at = excluded.updated_at""",
+            (row["audit_id"], now),
+        )
         db.commit()
         return {
             "audit_id": row["audit_id"],
@@ -146,6 +155,31 @@ def _heartbeat(db_path: str, audit_id: str, worker_id: str, lease_seconds: int, 
             db.commit()
         finally:
             db.close()
+
+
+def _persist_progress(db_path: str, audit_id: str, worker_id: str, snapshot: dict) -> None:
+    """Persist the latest crawl snapshot only while this worker owns the lease."""
+    db = _connect(db_path)
+    try:
+        db.execute(
+            """UPDATE audit_progress
+               SET stage = ?, pages_crawled = ?, pages_skipped = ?,
+                   pages_discovered = ?, updated_at = ?
+               WHERE audit_id = ? AND EXISTS (
+                 SELECT 1 FROM audit_queue
+                 WHERE audit_id = ? AND worker_id = ? AND status = 'running'
+               )""",
+            (
+                snapshot.get("stage", "crawling"),
+                max(0, int(snapshot.get("pages_crawled", 0))),
+                max(0, int(snapshot.get("pages_skipped", 0))),
+                snapshot.get("pages_discovered"),
+                _now(), audit_id, audit_id, worker_id,
+            ),
+        )
+        db.commit()
+    finally:
+        db.close()
 
 
 def _is_cancel_requested(db_path: str, audit_id: str, worker_id: str) -> bool:
@@ -219,6 +253,11 @@ def _finish_success(db_path: str, audit_id: str, worker_id: str, report_json: st
             """UPDATE audits SET status = 'completed', finished_at = ?,
                report_json = ?, error = NULL WHERE id = ?""",
             (now, report_json, audit_id),
+        )
+        db.execute(
+            """UPDATE audit_progress SET stage = 'completed', updated_at = ?
+               WHERE audit_id = ?""",
+            (now, audit_id),
         )
         db.execute(
             """UPDATE audit_queue SET status = 'completed', worker_id = NULL,
@@ -311,7 +350,15 @@ def process_next_job(
     )
     heartbeat.start()
     try:
-        report = audit_function(job["target"], job["options"])
+        if audit_function is audit_site:
+            report = audit_function(
+                job["target"], job["options"],
+                progress_callback=lambda snapshot: _persist_progress(
+                    db_path, job["audit_id"], worker, snapshot,
+                ),
+            )
+        else:
+            report = audit_function(job["target"], job["options"])
         if _is_cancel_requested(db_path, job["audit_id"], worker):
             _finish_cancelled(db_path, job["audit_id"], worker)
         else:
