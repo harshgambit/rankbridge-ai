@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+import json
 
 import httpx
 from fastapi.testclient import TestClient
@@ -158,13 +158,21 @@ def test_gsc_sync_validates_date_range_and_dimension(tmp_path, monkeypatch):
 
 def test_gsc_sync_history_is_organization_scoped(tmp_path, monkeypatch):
     client = configured_client(tmp_path, monkeypatch)
-    _, _, cookies_a = create_connected_session(client, subject="history-a")
+    organization_a, _, cookies_a = create_connected_session(client, subject="history-a")
     _, _, cookies_b = create_connected_session(client, subject="history-b")
+    with api._connect(client.app.state.database_path) as db:
+        db.execute(
+            """INSERT INTO gsc_syncs
+               (id, organization_id, site_url, start_date, end_date, dimension, report_json, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            ("sync-a", organization_a, "https://example.com/", "2026-11-01",
+             "2026-11-30", "query", json.dumps({"clicks": 3}), "2026-12-01T00:00:00+00:00"),
+        )
     response = client.get(
         "/v1/integrations/google-search-console/syncs", cookies=cookies_a
     )
     assert response.status_code == 200
-    assert response.json() == []
+    assert [item["id"] for item in response.json()] == ["sync-a"]
     assert client.get(
         "/v1/integrations/google-search-console/syncs", cookies=cookies_b
     ).json() == []
