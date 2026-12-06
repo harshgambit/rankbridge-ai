@@ -1535,6 +1535,20 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 for name, value in capabilities.items()
                 if isinstance(name, str) and isinstance(value, (bool, int))
             }
+            if not capabilities.get("read", False):
+                raise HTTPException(
+                    status_code=403,
+                    detail="The WordPress account must have the read capability.",
+                )
+            write_capabilities = (
+                "edit_posts", "edit_pages", "publish_posts", "delete_posts",
+                "manage_options", "upload_files",
+            )
+            if any(capabilities.get(name, False) for name in write_capabilities):
+                raise HTTPException(
+                    status_code=422,
+                    detail="Use a dedicated WordPress account without content or site write capabilities.",
+                )
             with _connect(db_path) as db:
                 from .wordpress import save_wordpress_connection
                 save_wordpress_connection(
