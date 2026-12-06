@@ -112,11 +112,12 @@ remain required before public SaaS exposure.
 - [x] Side-by-side before/after review for WordPress title and excerpt drafts.
 - [x] Require an explicit exact-host allowlist for WordPress write mode, apply and rollback (staging-first guardrail).
 - [x] Require verified ownership of the project's exact WordPress hostname before applying approved content updates.
-- [ ] Add staging post snapshot/conflict validation workflow and broader CMS adapters.
+- [x] Snapshot and revalidate WordPress post title/excerpt before apply and rollback; reject stale content.
+- [ ] Broader CMS adapters.
 - [ ] Support for pages and SEO-plugin metadata with scoped permissions.
 - [ ] High-risk canonical, robots, redirects, deletion and bulk content changes
   require elevated confirmation.
-- [ ] More robust concurrency control and operational reconciliation.
+- [x] Per-post RankBridge write locks, lease recovery and explicit manual reconciliation for uncertain WordPress outcomes; external editor races remain a documented residual limitation.
 
 **Write boundary:** RankBridge currently changes only the WordPress post title
 and excerpt. It does not modify body content, pages, publishing status, SEO
