@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from .audit import AuditOptions, audit_site
+from .browser_auth import initialize_browser_auth_schema
 from .crawler import validate_public_url
 from .models import AuditReport
 from .tenancy import authenticate_tenant_api_key, initialize_tenant_schema
@@ -110,6 +111,7 @@ def _initialize_database(db_path: str) -> None:
                 ON audits(project_id, created_at DESC);
         """)
         initialize_tenant_schema(db)
+        initialize_browser_auth_schema(db)
 
 
 def _run_audit_job(db_path: str, audit_id: str, target: str, options: AuditOptions) -> None:
