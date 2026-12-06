@@ -21,7 +21,16 @@
       }
     });
     const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.detail || "Request failed (" + response.status + ")");
+    if (!response.ok) {
+      const detail = payload.detail;
+      const message = Array.isArray(detail)
+        ? detail.map((item) => {
+            const location = Array.isArray(item.loc) ? item.loc.slice(1).join(".") : "";
+            return (location ? location + ": " : "") + (item.msg || "Invalid value");
+          }).join("; ")
+        : (typeof detail === "string" ? detail : "Request failed (" + response.status + ")");
+      throw new Error(message);
+    }
     return payload;
   }
 
@@ -70,13 +79,16 @@
           node("div", "", (Number(report.ctr || 0) * 100).toFixed(2) + "% CTR"),
           node("div", "", Number(report.average_position || 0).toFixed(2) + " avg. position")
         );
-        card.append(heading, metrics,
-          node("p", "muted", String(report.rows_imported || 0) + " rows imported · " +
-            (report.dimension || "unknown") + " dimension"));
+        const summary = node("p", "muted", String(report.rows_imported || 0) + " rows imported · " +
+          String(report.rows_rejected || 0) + " rejected · " + (report.dimension || "unknown") + " dimension");
+        card.append(heading, metrics, summary);
+        (report.warnings || []).slice(0, 3).forEach((warning) => {
+          card.append(node("p", "visibility-warning", warning));
+        });
         root.append(card);
       });
     } catch (error) {
-      showMessage("#visibility-message", error.message, true);
+      showMessage("#visibility-list-message", error.message, true);
     }
   }
 
@@ -245,6 +257,10 @@
     event.preventDefault();
     const file = $("#visibility-file").files[0];
     if (!file) return;
+    if (file.size === 0) {
+      showMessage("#visibility-message", "The selected CSV file is empty.", true);
+      return;
+    }
     if (file.size > 1_000_000) {
       showMessage("#visibility-message", "CSV must be no larger than 1 MB.", true);
       return;
@@ -253,12 +269,19 @@
     submit.disabled = true;
     try {
       const csvText = await file.text();
-      await request("/v1/visibility/import", {
+      const sourceName = file.name.length <= 120
+        ? file.name
+        : file.name.slice(0, 116) + ".csv";
+      const created = await request("/v1/visibility/import", {
         method: "POST",
-        body: JSON.stringify({csv_text: csvText, source_name: file.name})
+        body: JSON.stringify({csv_text: csvText, source_name: sourceName})
       });
       event.currentTarget.reset();
-      showMessage("#visibility-message", "Search Console data imported successfully.");
+      const report = created.report || {};
+      const rejected = Number(report.rows_rejected || 0);
+      showMessage("#visibility-message", rejected
+        ? "Import saved with " + rejected + " rejected row(s). Review the warnings below."
+        : "Search Console data imported successfully.");
       await loadVisibilityImports();
     } catch (error) {
       showMessage("#visibility-message", error.message, true);
