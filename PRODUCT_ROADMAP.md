@@ -25,8 +25,9 @@ Heuristic audit scores and observed search-performance metrics remain separate.
 - Optional MCP server and manual Search Console CSV import.
 - Non-root Docker image, Docker Compose, persistent SQLite volume and health check.
 
-Limitations: self-hosted single-node operation, no durable workers, no domain
-ownership verification and no production-hosted SaaS operations.
+Limitations: self-hosted single-node operation with a durable SQLite worker
+queue but no horizontal worker scaling, no domain ownership verification and
+no production-hosted SaaS operations.
 
 ## Phase 1 — AI analysis foundation (implemented foundation)
 
@@ -84,7 +85,8 @@ remain required before public SaaS exposure.
 
 ## Phase 4 — Durable cloud execution
 
-- Worker queue (Redis-backed or managed queue), retries and idempotency.
+- [x] SQLite-backed durable audit queue with persisted crawl options, separate worker service, leases, crash recovery and up to three attempts.
+- [ ] Redis-backed or managed queue for multi-host deployments, idempotency keys and distributed locking.
 - Per-tenant concurrency and crawl budgets.
 - Job cancellation, progress events and retention policies.
 - Network-level egress restrictions to mitigate SSRF/DNS rebinding; no redirects,
