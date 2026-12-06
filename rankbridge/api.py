@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from .audit import AuditOptions, audit_site
+from .audit import audit_site
 from .browser_auth import initialize_browser_auth_schema
 from .crawler import validate_public_url
 from .models import AuditReport
