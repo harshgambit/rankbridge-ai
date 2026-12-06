@@ -134,7 +134,7 @@ def test_ai_analysis_requires_write_scope_and_is_tenant_scoped(client, monkeypat
     _, read_only = tenant_key(client, "ai-tenant-readonly", ("audits:read",))
     assert client.post(
         "/v1/audits/tenant-a-audit/analyze-ai", headers=read_only
-    ).status_code == 404
+    ).status_code == 403
 
 
 def test_ai_analysis_provider_errors_are_sanitized(client, monkeypatch):
