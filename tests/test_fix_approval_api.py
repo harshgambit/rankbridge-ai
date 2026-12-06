@@ -77,7 +77,8 @@ def test_fix_plan_returns_vetted_proposals_and_unsupported_findings(tmp_path):
     assert proposal["finding_code"] == "TITLE_MISSING"
     assert proposal["decision"] == "pending"
     assert proposal["execution_status"] == "not_implemented"
-    assert proposal["proposal_id"] in "0123456789abcdef"
+    assert len(proposal["proposal_id"]) == 24
+    assert all(character in "0123456789abcdef" for character in proposal["proposal_id"])
     assert len(body["unsupported_findings"]) == 1
     assert "No website" in body["execution_note"]
 
