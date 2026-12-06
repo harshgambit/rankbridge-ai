@@ -77,7 +77,8 @@ def claim_next_job(
         )
         row = db.execute(
             """SELECT q.audit_id, q.max_pages, q.max_depth, q.timeout,
-                      q.attempt_count, a.project_id, p.base_url, p.organization_id
+                      q.attempt_count, q.status AS queue_status,
+                      a.project_id, p.base_url, p.organization_id
                FROM audit_queue q
                JOIN audits a ON a.id = q.audit_id
                JOIN projects p ON p.id = a.project_id
@@ -113,15 +114,24 @@ def claim_next_job(
             "UPDATE audits SET status = 'running', finished_at = NULL, error = NULL WHERE id = ?",
             (row["audit_id"],),
         )
-        db.execute(
-            """INSERT INTO audit_progress
-               (audit_id, stage, pages_crawled, pages_skipped, pages_discovered, updated_at)
-               VALUES (?, 'starting', 0, 0, NULL, ?)
-               ON CONFLICT(audit_id) DO UPDATE SET
-                 stage = 'starting', pages_crawled = 0, pages_skipped = 0,
-                 pages_discovered = NULL, updated_at = excluded.updated_at""",
-            (row["audit_id"], now),
-        )
+        if row["queue_status"] == "running":
+            # An expired lease means a worker restarted or died. Keep the last
+            # durable counters rather than pretending the crawl began from zero.
+            db.execute(
+                """UPDATE audit_progress SET stage = 'resuming', updated_at = ?
+                   WHERE audit_id = ?""",
+                (now, row["audit_id"]),
+            )
+        else:
+            db.execute(
+                """INSERT INTO audit_progress
+                   (audit_id, stage, pages_crawled, pages_skipped, pages_discovered, updated_at)
+                   VALUES (?, 'starting', 0, 0, NULL, ?)
+                   ON CONFLICT(audit_id) DO UPDATE SET
+                     stage = 'starting', pages_crawled = 0, pages_skipped = 0,
+                     pages_discovered = NULL, updated_at = excluded.updated_at""",
+                (row["audit_id"], now),
+            )
         db.commit()
         return {
             "audit_id": row["audit_id"],
