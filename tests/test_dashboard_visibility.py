@@ -172,3 +172,14 @@ def test_dashboard_exposes_explicit_wordpress_write_and_rollback_controls():
     assert '"/rollback"' in script
     assert "window.confirm(" in script
     assert "wordpressWriteEnabled" in script
+
+
+def test_dashboard_uses_safe_text_rendering_primitives():
+    application = api.create_app(
+        api_key="dashboard-visibility-test-key-long-enough",
+        database_path=":memory:",
+    )
+    script = TestClient(application).get("/dashboard/assets/dashboard.js").text
+    assert ".innerHTML" not in script
+    assert "document.write(" not in script
+    assert "eval(" not in script

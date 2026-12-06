@@ -46,3 +46,10 @@ jobs:
           docker logs rankbridge-smoke
           docker rm --force rankbridge-smoke
           exit 1
+
+  dashboard-js-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate dashboard JavaScript syntax
+        run: node --check rankbridge/static/dashboard.js
