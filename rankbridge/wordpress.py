@@ -290,6 +290,7 @@ def release_wordpress_post_lock(
              AND lock_token = ? AND status = 'active'""",
         (organization_id, site_url, post_id, lock_token),
     )
+    db.commit()
     return cursor.rowcount == 1
 
 
@@ -305,4 +306,5 @@ def mark_wordpress_post_lock_needs_reconciliation(
              AND lock_token = ?""",
         (reason[:300], now, organization_id, site_url, post_id, lock_token),
     )
+    db.commit()
     return cursor.rowcount == 1
