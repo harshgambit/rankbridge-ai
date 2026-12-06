@@ -157,3 +157,18 @@ def test_dashboard_exposes_wordpress_ai_draft_and_decision_workflow():
     assert '"/decision"' in script
     assert "Draft SEO metadata with AI" in script
     assert "No WordPress content was changed." in script
+
+
+def test_dashboard_exposes_explicit_wordpress_write_and_rollback_controls():
+    application = api.create_app(
+        api_key="dashboard-visibility-test-key-long-enough",
+        database_path=":memory:",
+    )
+    client = TestClient(application)
+    page = client.get("/dashboard")
+    assert 'id="wordpress-allow-writes"' in page.text
+    script = client.get("/dashboard/assets/dashboard.js").text
+    assert '"/apply"' in script
+    assert '"/rollback"' in script
+    assert "window.confirm(" in script
+    assert "wordpressWriteEnabled" in script
