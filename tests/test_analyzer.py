@@ -157,3 +157,37 @@ def test_sitemap_canonical_mismatch_is_reported():
         sitemap_urls=["https://example.com/old"],
     )
     assert "SITEMAP_CANONICAL_MISMATCH" in {f.code for f in report.findings}
+
+
+def test_jsonld_schema_types_are_extracted_from_graph():
+    html = """<html><head><title>Article</title>
+    <script type="application/ld+json">
+    {"@context":"https://schema.org","@graph":[
+      {"@type":"Article","headline":"A story"},
+      {"@type":["Organization","Thing"],"name":"Example"}
+    ]}
+    </script></head><body><main><h1>Article</h1></main></body></html>"""
+    page = analyze_page("https://example.com/story", 200, html)
+    assert page.json_ld_types == ["Article", "Organization", "Thing"]
+    assert "JSONLD_INCOMPLETE" not in {f.code for f in page.findings}
+
+
+def test_jsonld_incomplete_node_is_flagged_without_guessing_schema():
+    html = """<html><head><title>Page</title>
+    <script type="application/ld+json">{"name":"Example"}</script>
+    </head><body><main><h1>Page</h1></main></body></html>"""
+    page = analyze_page("https://example.com/", 200, html)
+    finding = next(f for f in page.findings if f.code == "JSONLD_INCOMPLETE")
+    assert "@context" in finding.detail
+    assert "@type" in finding.detail
+    assert page.json_ld_types == []
+
+
+def test_jsonld_custom_context_is_not_rejected_as_invalid():
+    html = """<html><head><title>Page</title>
+    <script type="application/ld+json">
+    {"@context":"https://example.com/vocab","@type":"CustomThing","name":"Example"}
+    </script></head><body><main><h1>Page</h1></main></body></html>"""
+    page = analyze_page("https://example.com/", 200, html)
+    assert "JSONLD_INVALID" not in {f.code for f in page.findings}
+    assert "JSONLD_CONTEXT_UNRECOGNIZED" in {f.code for f in page.findings}
