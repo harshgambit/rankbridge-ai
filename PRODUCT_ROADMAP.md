@@ -66,7 +66,7 @@ encryption, consent, rate limits and integration tests using mocked providers.
 - [x] Enforce per-key read/write scopes and conceal cross-tenant resources as 404.
 - [ ] Replace the privileged operator-key model for hosted deployments; add a
   trusted provisioning workflow and tenant-safe browser dashboard.
-- [ ] Select and integrate a real OIDC identity provider, sessions and invitations.
+- [x] Add provider-neutral RS256 OIDC ID-token verification for configured issuer/audience/JWKS and nonce (verification primitive only).\n- [ ] Implement authorization-code flow with PKCE, one-time state/nonce storage, secure browser sessions, CSRF defenses, logout and invitations.
 - [ ] Domain verification via DNS TXT and/or controlled file token.
 - [ ] Quotas, abuse controls, backups and deletion/export workflows.
 
