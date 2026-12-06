@@ -49,3 +49,21 @@ def test_unique_metadata_does_not_trigger_duplicate_findings():
     codes = {finding.code for finding in report.findings}
     assert "DUPLICATE_TITLE" not in codes
     assert "DUPLICATE_DESCRIPTION" not in codes
+
+
+def test_x_robots_tag_noindex_is_reported():
+    html = '<html><head><title>Page</title></head><body><main><h1>Page</h1></main></body></html>'
+    page = analyze_page("https://example.com/private", 200, html, {"X-Robots-Tag": "noindex, nofollow"})
+    finding = next(f for f in page.findings if f.code == "X_ROBOTS_NOINDEX")
+    assert "noindex" in finding.detail.lower()
+
+
+def test_x_robots_tag_without_noindex_is_not_flagged():
+    html = '<html><head><title>Page</title></head><body><main><h1>Page</h1></main></body></html>'
+    page = analyze_page("https://example.com/", 200, html, {"X-Robots-Tag": "nosnippet"})
+    assert "X_ROBOTS_NOINDEX" not in {f.code for f in page.findings}
+
+
+def test_page_response_headers_are_preserved():
+    page = analyze_page("https://example.com/", 200, "<html></html>", {"content-type": "text/html"})
+    assert page.response_headers["content-type"] == "text/html"
