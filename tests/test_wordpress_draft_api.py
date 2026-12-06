@@ -38,7 +38,7 @@ def identity(client, subject, write_enabled=False):
     capabilities = {"read": True}
     if write_enabled:
         capabilities.update({
-            "edit_posts": True, "edit_published_posts": True, "publish_posts": True,
+            "edit_posts": True, "edit_published_posts": True,
         })
     with api._connect(client.app.state.database_path) as db:
         organization_id, user_id = create_organization(
@@ -295,10 +295,18 @@ def test_approved_wordpress_draft_apply_and_rollback_are_explicit_and_verified(t
         )
 
     def fake_get(url, **kwargs):
+        if url.endswith("/wp-json/wp/v2/users/me"):
+            return SimpleNamespace(
+                raise_for_status=lambda: None,
+                json=lambda: {"capabilities": {
+                    "edit_posts": True, "edit_published_posts": True, "read": True,
+                }},
+            )
         return SimpleNamespace(
             raise_for_status=lambda: None,
             json=lambda: {
-                "id": 7, "status": "publish", "link": post_state["link"],
+                "id": 7, "author": 42, "status": "publish",
+                "link": post_state["link"],
                 "title": {"raw": post_state["title"]},
                 "excerpt": {"raw": post_state["excerpt"]},
             },
@@ -421,17 +429,24 @@ def test_wordpress_apply_is_blocked_if_post_changed_after_draft(tmp_path, monkey
         headers={"X-CSRF-Token": session.csrf_token},
         json={"decision": "approved"},
     )
-    monkeypatch.setattr(
-        httpx, "get",
-        lambda url, **kwargs: SimpleNamespace(
+    def stale_get(url, **kwargs):
+        if url.endswith("/wp-json/wp/v2/users/me"):
+            return SimpleNamespace(
+                raise_for_status=lambda: None,
+                json=lambda: {"capabilities": {
+                    "edit_posts": True, "edit_published_posts": True, "read": True,
+                }},
+            )
+        return SimpleNamespace(
             raise_for_status=lambda: None,
             json=lambda: {
-                "id": 7, "status": "publish", "link": "https://example.com/seo-basics/",
+                "id": 7, "author": 42, "status": "publish",
+                "link": "https://example.com/seo-basics/",
                 "title": {"raw": "Changed by editor"},
                 "excerpt": {"raw": "New editor excerpt"},
             },
-        ),
-    )
+        )
+    monkeypatch.setattr(httpx, "get", stale_get)
     writes = []
     monkeypatch.setattr(httpx, "post", lambda url, **kwargs: writes.append(kwargs))
     response = client.post(
