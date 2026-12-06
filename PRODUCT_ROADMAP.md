@@ -24,8 +24,8 @@ Heuristic audit scores and observed search-performance metrics remain separate.
 - Self-hosted FastAPI + SQLite dashboard and process-local jobs.
 - Optional MCP server and manual Search Console CSV import.
 
-Limitations: self-hosted single-node operation, no durable workers, no domain
-ownership verification, no CMS writes and no production-hosted SaaS operations.
+Limitations: self-hosted single-node Docker deployment, no durable workers,
+no domain ownership verification, no CMS writes and no production-hosted SaaS operations.
 
 ## Phase 1 — AI analysis foundation (implemented foundation)
 

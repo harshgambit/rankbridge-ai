@@ -22,3 +22,27 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install -e ".[mcp]"
       - run: python -c "from rankbridge.mcp_server import server; print(server.name)"
+
+  container-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env
+      - run: docker compose config --quiet
+      - run: docker build --tag rankbridge-ai:test .
+      - name: Smoke test container health endpoint
+        run: |
+          docker run --detach --name rankbridge-smoke \
+            --publish 127.0.0.1:18000:8000 \
+            --env RANKBRIDGE_API_KEY=ci-smoke-test-key-at-least-24-characters \
+            rankbridge-ai:test
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:18000/health; then
+              docker rm --force rankbridge-smoke
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs rankbridge-smoke
+          docker rm --force rankbridge-smoke
+          exit 1

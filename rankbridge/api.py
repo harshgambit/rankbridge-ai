@@ -1883,7 +1883,9 @@ def run() -> None:
     """Run the local API server; configure RANKBRIDGE_API_KEY first."""
     import uvicorn
 
-    uvicorn.run("rankbridge.api:app", host="127.0.0.1", port=8000)
+    host = os.getenv("RANKBRIDGE_HOST", "127.0.0.1")
+    port = int(os.getenv("RANKBRIDGE_PORT", "8000"))
+    uvicorn.run("rankbridge.api:app", host=host, port=port)
 
 
 app = create_app()
