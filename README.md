@@ -356,24 +356,23 @@ future implementation; it does not change a website, CMS, file or metadata.
 ## Read-only WordPress connection (optional)
 
 The dashboard can connect a WordPress site using a WordPress Application
-Password. Create a dedicated low-permission WordPress user (ideally a custom
-read-only role) and generate an Application Password from that user's profile.
+Password. By default, create a dedicated low-permission WordPress user (ideally
+a custom read-only role) and generate an Application Password from that user's
+profile. A separate, explicit restricted write mode is documented below.
 Configure the server-side `RANKBRIDGE_TOKEN_ENCRYPTION_KEY` using the same
 32-byte URL-safe base64 key described in the Google Search Console setup.
 
 Connect from the dashboard with the HTTPS site root, WordPress username and
 Application Password. RankBridge verifies the account through
 `/wp-json/wp/v2/users/me`, encrypts the Application Password with AES-256-GCM,
-and lists only published posts/pages using GET requests. The dashboard reports
-whether the WordPress user has write-capable roles/capabilities. Even if the
-credential is write-capable, this integration currently exposes no WordPress
-write endpoint.
+and lists only published posts/pages using GET requests in the default mode.
+The dashboard reports the connected user's roles and capabilities.
 
 Disconnecting removes the encrypted credential from RankBridge. For provider
 revocation, manually delete the Application Password in WordPress under the
-connected user's Profile → Application Passwords. RankBridge enforces this boundary at connection time: accounts with content or
-site write capabilities are rejected and their credentials are not stored. Use
-a dedicated subscriber or custom read-only role. Production hosts
+connected user's Profile → Application Passwords. In default read-only mode, accounts with content or site write capabilities
+are rejected and their credentials are not stored. Use a dedicated subscriber
+or custom read-only role. Production hosts
 must also enforce outbound network restrictions to mitigate DNS rebinding.
 
 
@@ -421,3 +420,27 @@ shows current/proposed text, rationale, evidence codes and limitations.
 Drafts can be approved or rejected, but approval only records a human decision.
 No WordPress content is updated or published. The AI provider key remains
 server-side. Review the provider's data handling before sending private content.
+
+
+## Restricted WordPress writes and rollback
+
+The WordPress connect form is read-only by default. An operator can explicitly
+opt into restricted write mode only with a custom role that has
+`edit_posts` and `edit_published_posts`, but does not have publish, edit-other,
+delete, page-edit, upload or site-administration capabilities. Administrator accounts are
+rejected.
+
+A draft must first be approved, then a user must separately confirm the
+per-action **Apply** operation. RankBridge updates only the post title and
+excerpt. Before writing, it re-reads the post and rejects stale drafts. After
+writing, it re-reads and verifies the result. If verification fails, automatic
+retries are blocked and the execution is marked for manual reconciliation.
+
+A verified apply stores the before/after snapshot. A separately confirmed
+rollback restores the previous title/excerpt only if the post still matches
+RankBridge's applied version; newer editor changes cause rollback to be blocked.
+Write mode is restricted to posts authored by the connected WordPress user.
+WordPress does not provide an atomic compare-and-swap for these fields, so
+concurrent editor changes during the final read/write window remain a residual
+race; use this only with a dedicated account and maintenance discipline.
+Content/body, status, metadata plugins and page records are not modified.

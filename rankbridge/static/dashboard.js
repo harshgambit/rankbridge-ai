@@ -3,6 +3,7 @@
   let apiKey = "";
   let csrfToken = "";
   let currentAuditId = "";
+  let wordpressWriteEnabled = false;
   const $ = (selector) => document.querySelector(selector);
   const connectPanel = $("#connect-panel");
   const workspace = $("#workspace");
@@ -97,13 +98,14 @@
     if (!csrfToken) return;
     try {
       const status = await request("/v1/integrations/wordpress");
+      wordpressWriteEnabled = Boolean(status.write_enabled);
       $("#wordpress-connect-form").hidden = true;
       $("#wordpress-connected").hidden = false;
       $("#wordpress-account-status").textContent =
         status.wp_user_name + " · " + status.site_url + " · " +
-        (status.write_capable
-          ? "This WordPress account has write capabilities; RankBridge still uses read-only requests."
-          : "Read-only account capabilities detected.");
+        (wordpressWriteEnabled
+          ? "Restricted write mode enabled: approved post title/excerpt updates only."
+          : "Read-only mode: no WordPress content writes are enabled.");
       await loadWordPressContent();
       await loadWordPressDrafts();
     } catch (error) {
@@ -177,6 +179,51 @@
         card.append(node("p", "muted", limitation));
       });
       const actions = node("div", "fix-decision-actions");
+      if (wordpressWriteEnabled && draft.decision === "approved" &&
+          draft.execution_status === "not_implemented") {
+        const applyButton = node("button", "button-primary", "Apply approved title/excerpt");
+        applyButton.type = "button";
+        applyButton.addEventListener("click", async () => {
+          if (!window.confirm("Update this published WordPress post's title and excerpt? The action is recorded and a guarded rollback will be available.")) return;
+          applyButton.disabled = true;
+          try {
+            await request("/v1/integrations/wordpress/drafts/" +
+              encodeURIComponent(draft.id) + "/apply", {
+                method: "POST", body: JSON.stringify({confirm: true})
+              });
+            await loadWordPressDrafts();
+            showMessage("#wordpress-message", "Approved title and excerpt applied to WordPress.");
+          } catch (error) {
+            showMessage("#wordpress-message", error.message, true);
+            applyButton.disabled = false;
+          }
+        });
+        actions.append(applyButton);
+      }
+      if (wordpressWriteEnabled && draft.execution_status === "applied") {
+        const rollbackButton = node("button", "button-secondary", "Rollback title/excerpt");
+        rollbackButton.type = "button";
+        rollbackButton.addEventListener("click", async () => {
+          if (!window.confirm("Restore the previous title and excerpt? Rollback is blocked if the post has changed since RankBridge applied it.")) return;
+          rollbackButton.disabled = true;
+          try {
+            await request("/v1/integrations/wordpress/drafts/" +
+              encodeURIComponent(draft.id) + "/rollback", {
+                method: "POST", body: JSON.stringify({confirm: true})
+              });
+            await loadWordPressDrafts();
+            showMessage("#wordpress-message", "Previous title and excerpt restored.");
+          } catch (error) {
+            showMessage("#wordpress-message", error.message, true);
+            rollbackButton.disabled = false;
+          }
+        });
+        actions.append(rollbackButton);
+      }
+      if (["applying", "rolling_back", "needs_reconciliation"].includes(draft.execution_status)) {
+        card.append(node("p", "visibility-warning",
+          "The WordPress operation could not be verified. Inspect the post manually before taking further action."));
+      }
       ["approved", "rejected"].forEach((decision) => {
         const button = node("button", "button-secondary",
           decision === "approved" ? "Approve draft for future publishing" : "Reject draft");
@@ -738,7 +785,8 @@
         body: JSON.stringify({
           site_url: $("#wordpress-site-url").value.trim(),
           username: $("#wordpress-username").value.trim(),
-          application_password: $("#wordpress-app-password").value
+          application_password: $("#wordpress-app-password").value,
+          allow_writes: $("#wordpress-allow-writes").checked
         })
       });
       event.currentTarget.reset();

@@ -79,6 +79,7 @@
           <label>WordPress site URL<input id="wordpress-site-url" type="url" placeholder="https://example.com" required></label>
           <label>WordPress username<input id="wordpress-username" autocomplete="username" required></label>
           <label>Application Password<input id="wordpress-app-password" type="password" autocomplete="new-password" required></label>
+          <label class="wordpress-write-consent"><input id="wordpress-allow-writes" type="checkbox"> Enable restricted writes for approved post title/excerpt updates and rollback. Requires a custom WordPress role with edit_posts and edit_published_posts, but no delete/site-admin capabilities.</label>
           <button type="submit">Connect WordPress</button>
         </form>
         <div id="wordpress-connected" hidden>

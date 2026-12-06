@@ -126,6 +126,10 @@ class WordPressDraftRequest(BaseModel):
     audit_id: str = Field(min_length=1, max_length=128)
 
 
+class WordPressExecutionConfirmation(BaseModel):
+    confirm: bool = False
+
+
 class WordPressDraftDecision(BaseModel):
     decision: Literal["approved", "rejected", "pending"]
     comment: str = Field(default="", max_length=500)
@@ -140,6 +144,7 @@ class WordPressConnect(BaseModel):
     site_url: str = Field(min_length=10, max_length=2048)
     username: str = Field(min_length=1, max_length=120)
     application_password: str = Field(min_length=20, max_length=256)
+    allow_writes: bool = False
 
     @field_validator("site_url")
     @classmethod
@@ -248,6 +253,27 @@ def _initialize_database(db_path: str) -> None:
         db.execute("""
             CREATE INDEX IF NOT EXISTS idx_wordpress_drafts_org_created
             ON wordpress_drafts(organization_id, created_at DESC)
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS wordpress_draft_executions (
+                draft_id TEXT PRIMARY KEY REFERENCES wordpress_drafts(id) ON DELETE CASCADE,
+                organization_id TEXT NOT NULL,
+                post_id INTEGER NOT NULL,
+                before_title TEXT NOT NULL,
+                before_excerpt TEXT NOT NULL,
+                after_title TEXT NOT NULL,
+                after_excerpt TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN (
+                    'applying', 'applied', 'rolling_back', 'rolled_back', 'needs_reconciliation'
+                )),
+                applied_at TEXT NOT NULL,
+                rolled_back_at TEXT,
+                actor_user_id TEXT
+            )
+        """)
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_wordpress_draft_executions_org
+            ON wordpress_draft_executions(organization_id, applied_at DESC)
         """)
         db.execute("""
             CREATE TABLE IF NOT EXISTS gsc_syncs (
@@ -1583,13 +1609,31 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     detail="The WordPress account must have the read capability.",
                 )
             write_capabilities = (
-                "edit_posts", "edit_pages", "publish_posts", "delete_posts",
-                "manage_options", "upload_files",
+                "edit_posts", "edit_published_posts", "publish_posts", "delete_posts",
+                "publish_posts", "edit_others_posts", "delete_published_posts",
+                "delete_private_posts", "delete_others_posts", "edit_pages",
+                "delete_pages", "manage_options", "upload_files",
             )
-            if any(capabilities.get(name, False) for name in write_capabilities):
+            if payload.allow_writes:
+                if not capabilities.get("edit_posts") or not capabilities.get("edit_published_posts"):
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Write mode requires edit_posts and edit_published_posts capabilities.",
+                    )
+                dangerous = (
+                    "publish_posts", "edit_others_posts", "delete_posts",
+                    "delete_published_posts", "delete_private_posts", "delete_others_posts",
+                    "edit_pages", "delete_pages", "manage_options", "upload_files",
+                )
+                if any(capabilities.get(name, False) for name in dangerous):
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Use a restricted WordPress role that can edit published posts but cannot delete content or manage the site.",
+                    )
+            elif any(capabilities.get(name, False) for name in write_capabilities):
                 raise HTTPException(
                     status_code=422,
-                    detail="Use a dedicated WordPress account without content or site write capabilities.",
+                    detail="This account has write capabilities. Enable the explicit write mode or use a read-only WordPress account.",
                 )
             with _connect(db_path) as db:
                 from .wordpress import save_wordpress_connection
@@ -1599,6 +1643,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     application_password=payload.application_password,
                     wp_user_id=user_id, wp_user_name=user_name, roles=roles,
                     capabilities=capabilities, encryption_key=encryption_key,
+                    write_enabled=payload.allow_writes,
                 )
                 record_tenant_event(
                     db, principal, action="integration.wordpress.connected",
@@ -1757,7 +1802,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             with httpx.stream(
                 "GET",
                 connection.site_url + "/wp-json/wp/v2/posts/" + str(payload.post_id),
-                params={"context": "view", "_fields": "id,link,status,title,excerpt,content"},
+                params={"context": "edit" if connection.write_enabled else "view",
+                        "_fields": "id,link,status,title,excerpt,content"},
                 auth=(connection.username, connection.application_password),
                 headers={"Accept": "application/json", "User-Agent": "RankBridgeAI/0.2"},
                 timeout=10.0,
@@ -1778,8 +1824,12 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             if (post_parts.scheme, post_parts.netloc) != (site_parts.scheme, site_parts.netloc):
                 raise HTTPException(status_code=403, detail="WordPress returned a post URL outside the connected site.")
             from bs4 import BeautifulSoup
-            title = BeautifulSoup(post.get("title", {}).get("rendered", ""), "html.parser").get_text(" ", strip=True)
-            excerpt = BeautifulSoup(post.get("excerpt", {}).get("rendered", ""), "html.parser").get_text(" ", strip=True)
+            title_field = post.get("title", {})
+            excerpt_field = post.get("excerpt", {})
+            title_raw = title_field.get("raw") or title_field.get("rendered", "")
+            excerpt_raw = excerpt_field.get("raw") or excerpt_field.get("rendered", "")
+            title = BeautifulSoup(title_raw, "html.parser").get_text(" ", strip=True)
+            excerpt = BeautifulSoup(excerpt_raw, "html.parser").get_text(" ", strip=True)
             content_text = BeautifulSoup(post.get("content", {}).get("rendered", ""), "html.parser").get_text(" ", strip=True)
             def normalized_path(value: str) -> str:
                 path = urlsplit(value).path.rstrip("/")
@@ -1824,7 +1874,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     decision, decision_comment, created_at, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?, ?)""",
                 (draft_id, principal.organization_id, connection.site_url, payload.post_id,
-                 post_link, payload.audit_id, title, excerpt, draft.proposed_title,
+                 post_link, payload.audit_id, title_raw, excerpt_raw, draft.proposed_title,
                  draft.proposed_excerpt, draft.rationale,
                  json.dumps(draft.based_on_finding_codes),
                  json.dumps(draft.limitations), draft.provider_model, created_at, created_at),
@@ -1856,22 +1906,27 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             raise HTTPException(status_code=422, detail="limit must be 1-100 and offset must be non-negative.")
         with _connect(db_path) as db:
             rows = db.execute(
-                """SELECT * FROM wordpress_drafts WHERE organization_id = ?
-                   ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?""",
+                """SELECT d.*, COALESCE(e.status, 'not_implemented') AS execution_status
+                   FROM wordpress_drafts d
+                   LEFT JOIN wordpress_draft_executions e ON e.draft_id = d.id
+                   WHERE d.organization_id = ?
+                   ORDER BY d.created_at DESC, d.id DESC LIMIT ? OFFSET ?""",
                 (principal.organization_id, limit, offset),
             ).fetchall()
+        from bs4 import BeautifulSoup
         return [
             {
                 "id": row["id"], "site_url": row["site_url"], "post_id": row["post_id"],
                 "post_link": row["post_link"], "audit_id": row["audit_id"],
-                "current_title": row["current_title"], "current_excerpt": row["current_excerpt"],
+                "current_title": BeautifulSoup(row["current_title"], "html.parser").get_text(" ", strip=True),
+                "current_excerpt": BeautifulSoup(row["current_excerpt"], "html.parser").get_text(" ", strip=True),
                 "proposed_title": row["proposed_title"], "proposed_excerpt": row["proposed_excerpt"],
                 "rationale": row["rationale"],
                 "based_on_finding_codes": json.loads(row["based_on_codes_json"]),
                 "limitations": json.loads(row["limitations_json"]),
                 "provider_model": row["provider_model"], "decision": row["decision"],
                 "decision_comment": row["decision_comment"], "created_at": row["created_at"],
-                "execution_status": "not_implemented",
+                "execution_status": row["execution_status"],
             }
             for row in rows
         ]
@@ -1886,6 +1941,12 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         require_scope(principal, "audits:write")
         updated_at = _now()
         with _connect(db_path) as db:
+            execution = db.execute(
+                "SELECT status FROM wordpress_draft_executions WHERE draft_id = ? AND organization_id = ?",
+                (draft_id, principal.organization_id),
+            ).fetchone()
+            if execution is not None:
+                raise HTTPException(status_code=409, detail="A draft with an execution record cannot change its approval decision.")
             cursor = db.execute(
                 """UPDATE wordpress_drafts
                    SET decision = ?, decision_comment = ?, updated_at = ?
@@ -1903,6 +1964,267 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             "id": draft_id, "decision": payload.decision,
             "comment": payload.comment, "updated_at": updated_at,
             "execution_status": "not_implemented",
+        }
+
+    def _verify_wordpress_write_capabilities(connection):
+        import httpx
+        validate_public_url(connection.site_url)
+        response = httpx.get(
+            connection.site_url + "/wp-json/wp/v2/users/me",
+            params={"context": "edit"},
+            auth=(connection.username, connection.application_password),
+            headers={"Accept": "application/json", "User-Agent": "RankBridgeAI/0.2"},
+            timeout=10.0,
+            follow_redirects=False,
+        )
+        response.raise_for_status()
+        capabilities = response.json().get("capabilities", {})
+        required = ("edit_posts", "edit_published_posts")
+        forbidden = (
+            "publish_posts", "edit_others_posts", "delete_posts",
+            "delete_published_posts", "delete_private_posts", "delete_others_posts",
+            "edit_pages", "delete_pages", "manage_options", "upload_files",
+        )
+        if (not isinstance(capabilities, dict)
+                or not all(capabilities.get(name) is True for name in required)
+                or any(capabilities.get(name, False) for name in forbidden)):
+            raise HTTPException(
+                status_code=403,
+                detail="Current WordPress capabilities no longer satisfy the restricted write policy.",
+            )
+
+    def _read_wordpress_post_for_write(connection, post_id: int):
+        import httpx
+        from bs4 import BeautifulSoup
+        validate_public_url(connection.site_url)
+        response = httpx.get(
+            connection.site_url + "/wp-json/wp/v2/posts/" + str(post_id),
+            params={"context": "edit", "_fields": "id,link,status,author,title,excerpt"},
+            auth=(connection.username, connection.application_password),
+            headers={"Accept": "application/json", "User-Agent": "RankBridgeAI/0.2"},
+            timeout=10.0,
+            follow_redirects=False,
+        )
+        response.raise_for_status()
+        post = response.json()
+        def raw_value(field):
+            value = post.get(field, {})
+            if not isinstance(value, dict):
+                return ""
+            return value.get("raw") or value.get("rendered") or ""
+        return post, raw_value("title"), raw_value("excerpt")
+
+    def _update_wordpress_post(connection, post_id: int, title: str, excerpt: str):
+        import httpx
+        response = httpx.post(
+            connection.site_url + "/wp-json/wp/v2/posts/" + str(post_id),
+            json={"title": title, "excerpt": excerpt},
+            auth=(connection.username, connection.application_password),
+            headers={"Accept": "application/json", "User-Agent": "RankBridgeAI/0.2"},
+            timeout=15.0,
+            follow_redirects=False,
+        )
+        response.raise_for_status()
+
+    @app.post("/v1/integrations/wordpress/drafts/{draft_id}/apply", dependencies=auth)
+    def apply_approved_wordpress_draft(
+        draft_id: str,
+        payload: WordPressExecutionConfirmation,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        if not payload.confirm:
+            raise HTTPException(status_code=400, detail="Explicit confirmation is required before updating WordPress.")
+        encryption_key = wordpress_encryption_key()
+        from .wordpress import get_wordpress_connection
+        with _connect(db_path) as db:
+            connection = get_wordpress_connection(
+                db, organization_id=principal.organization_id,
+                encryption_key=encryption_key,
+            )
+            draft = db.execute(
+                "SELECT * FROM wordpress_drafts WHERE id = ? AND organization_id = ?",
+                (draft_id, principal.organization_id),
+            ).fetchone()
+            execution = db.execute(
+                "SELECT status FROM wordpress_draft_executions WHERE draft_id = ?",
+                (draft_id,),
+            ).fetchone()
+        if connection is None:
+            raise HTTPException(status_code=404, detail="WordPress is not connected.")
+        if not connection.write_enabled:
+            raise HTTPException(status_code=403, detail="WordPress write mode is not enabled for this connection.")
+        if draft is None:
+            raise HTTPException(status_code=404, detail="WordPress draft not found.")
+        if draft["decision"] != "approved":
+            raise HTTPException(status_code=409, detail="Approve the draft before applying it.")
+        if draft["site_url"] != connection.site_url:
+            raise HTTPException(status_code=409, detail="Draft site does not match the active WordPress connection.")
+        if execution is not None:
+            raise HTTPException(status_code=409, detail="This draft already has an execution record; create a new draft for another attempt.")
+        try:
+            _verify_wordpress_write_capabilities(connection)
+            post, current_title, current_excerpt = _read_wordpress_post_for_write(
+                connection, draft["post_id"],
+            )
+            if post.get("author") != connection.wp_user_id:
+                raise HTTPException(status_code=403, detail="Restricted write mode can edit only posts owned by the connected WordPress user.")
+            if post.get("status") != "publish" or post.get("link") != draft["post_link"]:
+                raise HTTPException(status_code=409, detail="WordPress post status or URL changed since the draft was created.")
+            if current_title != draft["current_title"] or current_excerpt != draft["current_excerpt"]:
+                raise HTTPException(status_code=409, detail="WordPress content changed since this draft was created. Generate a fresh draft.")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            import httpx
+            if isinstance(exc, httpx.HTTPError):
+                raise HTTPException(status_code=502, detail="Could not verify the current WordPress post before applying the draft.") from exc
+            raise HTTPException(status_code=502, detail="Could not verify the current WordPress post.") from exc
+
+        applied_at = _now()
+        with _connect(db_path) as db:
+            db.execute(
+                """INSERT INTO wordpress_draft_executions
+                   (draft_id, organization_id, post_id, before_title, before_excerpt,
+                    after_title, after_excerpt, status, applied_at, rolled_back_at, actor_user_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 'applying', ?, NULL, ?)""",
+                (draft_id, principal.organization_id, draft["post_id"], current_title,
+                 current_excerpt, draft["proposed_title"], draft["proposed_excerpt"],
+                 applied_at, principal.actor_user_id),
+            )
+        try:
+            _update_wordpress_post(
+                connection, draft["post_id"], draft["proposed_title"], draft["proposed_excerpt"],
+            )
+            _, verified_title, verified_excerpt = _read_wordpress_post_for_write(
+                connection, draft["post_id"],
+            )
+            if verified_title != draft["proposed_title"] or verified_excerpt != draft["proposed_excerpt"]:
+                raise RuntimeError("WordPress did not return the requested title/excerpt after update.")
+            with _connect(db_path) as db:
+                db.execute(
+                    "UPDATE wordpress_draft_executions SET status = 'applied' WHERE draft_id = ?",
+                    (draft_id,),
+                )
+                record_tenant_event(
+                    db, principal, action="integration.wordpress.content_draft.applied",
+                    resource_type="wordpress_draft", resource_id=draft_id,
+                    metadata={"post_id": draft["post_id"]},
+                )
+        except Exception as exc:
+            with _connect(db_path) as db:
+                db.execute(
+                    "UPDATE wordpress_draft_executions SET status = 'needs_reconciliation' WHERE draft_id = ?",
+                    (draft_id,),
+                )
+            raise HTTPException(
+                status_code=502,
+                detail="WordPress update could not be verified. Inspect the post before retrying; RankBridge has blocked automatic retries.",
+            ) from exc
+        return {
+            "draft_id": draft_id, "post_id": draft["post_id"],
+            "status": "applied", "execution_status": "applied",
+            "before": {"title": current_title, "excerpt": current_excerpt},
+            "after": {"title": draft["proposed_title"], "excerpt": draft["proposed_excerpt"]},
+            "applied_at": applied_at,
+            "note": "Only the WordPress title and excerpt were updated. A rollback is available if the post has not changed since.",
+        }
+
+    @app.post("/v1/integrations/wordpress/drafts/{draft_id}/rollback", dependencies=auth)
+    def rollback_wordpress_draft(
+        draft_id: str,
+        payload: WordPressExecutionConfirmation,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        if not payload.confirm:
+            raise HTTPException(status_code=400, detail="Explicit confirmation is required before rolling back WordPress.")
+        encryption_key = wordpress_encryption_key()
+        from .wordpress import get_wordpress_connection
+        with _connect(db_path) as db:
+            connection = get_wordpress_connection(
+                db, organization_id=principal.organization_id,
+                encryption_key=encryption_key,
+            )
+            execution = db.execute(
+                """SELECT e.*, d.site_url, d.post_link
+                   FROM wordpress_draft_executions e
+                   JOIN wordpress_drafts d ON d.id = e.draft_id
+                   WHERE e.draft_id = ? AND e.organization_id = ? AND d.organization_id = ?""",
+                (draft_id, principal.organization_id, principal.organization_id),
+            ).fetchone()
+        if connection is None:
+            raise HTTPException(status_code=404, detail="WordPress is not connected.")
+        if not connection.write_enabled:
+            raise HTTPException(status_code=403, detail="WordPress write mode is not enabled for this connection.")
+        if execution is None or execution["status"] != "applied":
+            raise HTTPException(status_code=409, detail="Only a verified applied draft can be rolled back.")
+        if execution["site_url"] != connection.site_url:
+            raise HTTPException(status_code=409, detail="Reconnect to the original WordPress site before rollback.")
+        try:
+            _verify_wordpress_write_capabilities(connection)
+            post, current_title, current_excerpt = _read_wordpress_post_for_write(
+                connection, execution["post_id"],
+            )
+            if post.get("author") != connection.wp_user_id:
+                raise HTTPException(status_code=403, detail="Restricted write mode can roll back only posts owned by the connected WordPress user.")
+            if post.get("link") != execution["post_link"]:
+                raise HTTPException(status_code=409, detail="The WordPress post URL changed; rollback is blocked.")
+            if current_title != execution["after_title"] or current_excerpt != execution["after_excerpt"]:
+                raise HTTPException(
+                    status_code=409,
+                    detail="The WordPress post changed after RankBridge applied the draft. Rollback is blocked to avoid overwriting newer edits.",
+                )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail="Could not verify the current WordPress post before rollback.") from exc
+
+        with _connect(db_path) as db:
+            db.execute(
+                "UPDATE wordpress_draft_executions SET status = 'rolling_back' WHERE draft_id = ?",
+                (draft_id,),
+            )
+        try:
+            _update_wordpress_post(
+                connection, execution["post_id"],
+                execution["before_title"], execution["before_excerpt"],
+            )
+            _, verified_title, verified_excerpt = _read_wordpress_post_for_write(
+                connection, execution["post_id"],
+            )
+            if verified_title != execution["before_title"] or verified_excerpt != execution["before_excerpt"]:
+                raise RuntimeError("WordPress rollback did not restore the original title/excerpt.")
+            rolled_back_at = _now()
+            with _connect(db_path) as db:
+                db.execute(
+                    """UPDATE wordpress_draft_executions
+                       SET status = 'rolled_back', rolled_back_at = ?
+                       WHERE draft_id = ?""",
+                    (rolled_back_at, draft_id),
+                )
+                record_tenant_event(
+                    db, principal, action="integration.wordpress.content_draft.rolled_back",
+                    resource_type="wordpress_draft", resource_id=draft_id,
+                    metadata={"post_id": execution["post_id"]},
+                )
+        except Exception as exc:
+            with _connect(db_path) as db:
+                db.execute(
+                    "UPDATE wordpress_draft_executions SET status = 'needs_reconciliation' WHERE draft_id = ?",
+                    (draft_id,),
+                )
+            raise HTTPException(
+                status_code=502,
+                detail="WordPress rollback could not be verified. Inspect the post manually; RankBridge has blocked automatic retries.",
+            ) from exc
+        return {
+            "draft_id": draft_id, "post_id": execution["post_id"],
+            "status": "rolled_back", "execution_status": "rolled_back",
+            "restored": {"title": execution["before_title"], "excerpt": execution["before_excerpt"]},
+            "rolled_back_at": rolled_back_at,
         }
 
     def oidc_settings():

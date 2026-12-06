@@ -64,3 +64,44 @@ def test_wordpress_connection_storage_and_disconnect():
     assert disconnect_wordpress(db, organization_id="org-a") is True
     assert get_wordpress_connection_metadata(db, organization_id="org-a") is None
     assert disconnect_wordpress(db, organization_id="org-a") is False
+
+
+def test_wordpress_connection_persists_explicit_write_enabled_flag():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    initialize_wordpress_schema(db)
+    save_wordpress_connection(
+        db, organization_id="org-writer", site_url="https://example.com",
+        username="publisher", application_password="restricted-writer-password",
+        wp_user_id=9, wp_user_name="Restricted Writer", roles=["custom_seo_editor"],
+        capabilities={"read": True, "edit_posts": True, "edit_published_posts": True},
+        encryption_key=KEY, write_enabled=True,
+    )
+    connection = get_wordpress_connection(
+        db, organization_id="org-writer", encryption_key=KEY,
+    )
+    metadata = get_wordpress_connection_metadata(db, organization_id="org-writer")
+    assert connection.write_enabled is True
+    assert metadata["write_enabled"] is True
+
+
+def test_wordpress_schema_migrates_existing_read_only_connection_table():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.execute("""
+        CREATE TABLE wordpress_connections (
+            organization_id TEXT PRIMARY KEY,
+            site_url TEXT NOT NULL,
+            username TEXT NOT NULL,
+            encrypted_application_password BLOB NOT NULL,
+            wp_user_id INTEGER NOT NULL,
+            wp_user_name TEXT NOT NULL,
+            roles_json TEXT NOT NULL,
+            capabilities_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+    initialize_wordpress_schema(db)
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(wordpress_connections)")}
+    assert "write_enabled" in columns
