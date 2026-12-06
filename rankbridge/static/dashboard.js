@@ -330,6 +330,7 @@
     try {
       await loadProjects();
       await loadVisibilityImports();
+      $("#gsc-panel").hidden = true;
       connectPanel.hidden = true;
       workspace.hidden = false;
       input.value = "";
