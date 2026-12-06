@@ -126,6 +126,10 @@ class WordPressDraftRequest(BaseModel):
     audit_id: str = Field(min_length=1, max_length=128)
 
 
+class WordPressExecutionConfirmation(BaseModel):
+    confirm: bool = False
+
+
 class WordPressDraftDecision(BaseModel):
     decision: Literal["approved", "rejected", "pending"]
     comment: str = Field(default="", max_length=500)
@@ -1895,8 +1899,11 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             raise HTTPException(status_code=422, detail="limit must be 1-100 and offset must be non-negative.")
         with _connect(db_path) as db:
             rows = db.execute(
-                """SELECT * FROM wordpress_drafts WHERE organization_id = ?
-                   ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?""",
+                """SELECT d.*, COALESCE(e.status, 'not_implemented') AS execution_status
+                   FROM wordpress_drafts d
+                   LEFT JOIN wordpress_draft_executions e ON e.draft_id = d.id
+                   WHERE d.organization_id = ?
+                   ORDER BY d.created_at DESC, d.id DESC LIMIT ? OFFSET ?""",
                 (principal.organization_id, limit, offset),
             ).fetchall()
         return [
@@ -1910,7 +1917,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 "limitations": json.loads(row["limitations_json"]),
                 "provider_model": row["provider_model"], "decision": row["decision"],
                 "decision_comment": row["decision_comment"], "created_at": row["created_at"],
-                "execution_status": "not_implemented",
+                "execution_status": row["execution_status"],
             }
             for row in rows
         ]
