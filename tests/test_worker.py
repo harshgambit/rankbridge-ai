@@ -319,3 +319,33 @@ def test_default_audit_worker_streams_crawl_progress_into_durable_state(tmp_path
     assert progress["pages_crawled"] == 3
     assert progress["pages_skipped"] == 1
     assert progress["pages_discovered"] == 3
+
+
+
+def test_expired_lease_recovery_preserves_last_durable_progress(tmp_path):
+    path = make_database(tmp_path)
+    first = claim_next_job(path, worker_id="worker-before-crash", lease_seconds=30)
+    _persist_progress(
+        path, first["audit_id"], "worker-before-crash",
+        {"stage": "crawling", "pages_crawled": 11, "pages_skipped": 2,
+         "pages_discovered": 24},
+    )
+    with api._connect(path) as db:
+        db.execute(
+            "UPDATE audit_queue SET lease_expires_at = ? WHERE audit_id = ?",
+            ("2000-01-01T00:00:00+00:00", first["audit_id"]),
+        )
+    recovered = claim_next_job(path, worker_id="worker-after-restart", lease_seconds=30)
+    assert recovered["audit_id"] == first["audit_id"]
+    with api._connect(path) as db:
+        progress = db.execute(
+            "SELECT stage, pages_crawled, pages_skipped, pages_discovered "
+            "FROM audit_progress WHERE audit_id = ?",
+            (first["audit_id"],),
+        ).fetchone()
+    assert dict(progress) == {
+        "stage": "resuming",
+        "pages_crawled": 11,
+        "pages_skipped": 2,
+        "pages_discovered": 24,
+    }
