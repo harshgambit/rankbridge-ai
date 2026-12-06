@@ -146,6 +146,7 @@ def test_gsc_sync_validates_date_range_and_dimension(tmp_path, monkeypatch):
     invalid = client.post(
         "/v1/integrations/google-search-console/sync",
         cookies=cookies,
+        headers={"X-CSRF-Token": cookies["rb_csrf"]},
         json={
             "site_url": "https://example.com/",
             "start_date": "2026-12-01",
