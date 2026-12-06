@@ -365,10 +365,8 @@ Configure the server-side `RANKBRIDGE_TOKEN_ENCRYPTION_KEY` using the same
 Connect from the dashboard with the HTTPS site root, WordPress username and
 Application Password. RankBridge verifies the account through
 `/wp-json/wp/v2/users/me`, encrypts the Application Password with AES-256-GCM,
-and lists only published posts/pages using GET requests. The dashboard reports
-whether the WordPress user has write-capable roles/capabilities. Even if the
-credential is write-capable, this integration currently exposes no WordPress
-write endpoint.
+and lists only published posts/pages using GET requests in the default mode.
+The dashboard reports the connected user's roles and capabilities.
 
 Disconnecting removes the encrypted credential from RankBridge. For provider
 revocation, manually delete the Application Password in WordPress under the
