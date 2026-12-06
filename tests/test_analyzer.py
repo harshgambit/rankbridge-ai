@@ -117,3 +117,43 @@ def test_uncrawled_internal_link_is_not_claimed_broken():
         {"url": "https://example.com/", "status": 200, "html": home},
     ], 0, [])
     assert "BROKEN_INTERNAL_LINK" not in {f.code for f in report.findings}
+
+
+def test_relative_canonical_is_resolved_not_marked_invalid():
+    page = analyze_page(
+        "https://example.com/articles/story",
+        200,
+        '<html><head><title>Story</title><link rel="canonical" href="../story"></head><body><main><h1>Story</h1></main></body></html>',
+    )
+    assert page.canonical_url == "https://example.com/story"
+    assert "CANONICAL_INVALID" not in {f.code for f in page.findings}
+
+
+def test_multiple_canonical_declarations_are_reported():
+    page = analyze_page(
+        "https://example.com/",
+        200,
+        '<html><head><title>Home</title><link rel="canonical" href="https://example.com/"><link rel="canonical" href="https://example.com/home"></head><body><main><h1>Home</h1></main></body></html>',
+    )
+    assert "CANONICAL_MULTIPLE" in {f.code for f in page.findings}
+
+
+def test_noindex_in_any_robots_meta_declaration_is_detected():
+    page = analyze_page(
+        "https://example.com/",
+        200,
+        '<html><head><title>Home</title><meta name="robots" content="index,follow"><meta name="googlebot" content="noindex"></head><body><main><h1>Home</h1></main></body></html>',
+    )
+    assert page.noindex_detected is True
+    assert "META_NOINDEX" in {f.code for f in page.findings}
+
+
+def test_sitemap_canonical_mismatch_is_reported():
+    html = '<html><head><title>Old URL</title><link rel="canonical" href="https://example.com/new"></head><body><main><h1>Old URL</h1></main></body></html>'
+    report = build_report(
+        "https://example.com/old",
+        [{"url": "https://example.com/old", "status": 200, "html": html}],
+        0, [],
+        sitemap_urls=["https://example.com/old"],
+    )
+    assert "SITEMAP_CANONICAL_MISMATCH" in {f.code for f in report.findings}
