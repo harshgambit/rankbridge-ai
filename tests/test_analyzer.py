@@ -67,3 +67,34 @@ def test_x_robots_tag_without_noindex_is_not_flagged():
 def test_page_response_headers_are_preserved():
     page = analyze_page("https://example.com/", 200, "<html></html>", {"content-type": "text/html"})
     assert page.response_headers["content-type"] == "text/html"
+
+
+def test_sitemap_coverage_and_crawl_diagnostics_are_reported():
+    html = '<html><head><title>Home</title><meta name="description" content="Home"></head><body><main><h1>Home</h1></main></body></html>'
+    report = build_report(
+        "https://example.com/",
+        [{"url": "https://example.com/", "status": 200, "html": html}],
+        2,
+        [],
+        sitemap_urls=["https://example.com/", "https://example.com/about", "https://example.com/contact"],
+        diagnostics={
+            "robots_blocked_urls": ["https://example.com/private"],
+            "redirect_responses": [{"url": "https://example.com/old", "status": "301", "location": "/new"}],
+        },
+    )
+    assert report.sitemap_urls_discovered == 3
+    assert report.sitemap_urls_crawled == 1
+    assert report.sitemap_urls_not_crawled == [
+        "https://example.com/about", "https://example.com/contact"
+    ]
+    assert report.robots_blocked_urls == ["https://example.com/private"]
+    assert report.redirect_responses[0]["status"] == "301"
+
+
+def test_old_audit_json_remains_compatible():
+    from rankbridge.models import AuditReport
+    report = AuditReport.model_validate({
+        "target": "https://example.com", "pages_crawled": 0, "pages": [], "findings": []
+    })
+    assert report.sitemap_urls_discovered == 0
+    assert report.robots_blocked_urls == []
