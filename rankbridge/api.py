@@ -594,8 +594,15 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             token_response.raise_for_status()
             token_payload = token_response.json()
             refresh_token = token_payload.get("refresh_token")
+            access_token = token_payload.get("access_token")
+            granted_scopes = set(str(token_payload.get("scope", "")).split())
+            from .google_search_console import GOOGLE_SCOPE
             if not isinstance(refresh_token, str) or not refresh_token:
                 raise ValueError("Google did not issue a refresh token.")
+            if not isinstance(access_token, str) or not access_token:
+                raise ValueError("Google did not issue an access token.")
+            if GOOGLE_SCOPE not in granted_scopes:
+                raise ValueError("Google did not grant the requested read-only Search Console scope.")
             with _connect(db_path) as db:
                 save_gsc_connection(
                     db, organization_id=principal.organization_id,
