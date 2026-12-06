@@ -86,8 +86,8 @@ remain required before public SaaS exposure.
 ## Phase 4 — Durable cloud execution
 
 - [x] SQLite-backed durable audit queue with persisted crawl options, separate worker service, leases, crash recovery and up to three attempts.
+- [x] Per-tenant active queue limits, concurrent worker caps and rolling 30-day requested crawl-page budgets.
 - [ ] Redis-backed or managed queue for multi-host deployments, idempotency keys and distributed locking.
-- Per-tenant concurrency and crawl budgets.
 - Job cancellation, progress events and retention policies.
 - Network-level egress restrictions to mitigate SSRF/DNS rebinding; no redirects,
   private/reserved IPs or cloud metadata access.

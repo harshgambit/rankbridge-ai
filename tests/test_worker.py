@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 from rankbridge import api
 from rankbridge.models import AuditReport
-from rankbridge.worker import claim_next_job, process_next_job
+from rankbridge.worker import _finish_success, claim_next_job, process_next_job
 
 
 API_KEY = "durable-worker-test-api-key-with-24-chars"
@@ -151,3 +151,57 @@ def test_database_migration_enqueues_legacy_queued_and_running_audits(tmp_path):
     assert [row["audit_id"] for row in rows] == ["legacy-queued", "legacy-running"]
     assert all(row["status"] == "queued" and row["max_pages"] == 30 for row in rows)
     assert running["status"] == "queued"
+
+
+def test_worker_limits_concurrency_per_tenant_without_blocking_other_workspaces(tmp_path):
+    path = str(tmp_path / "tenant-concurrency.sqlite3")
+    api.create_app(api_key=API_KEY, database_path=path)
+    with api._connect(path) as db:
+        db.execute(
+            "INSERT INTO organizations (id, name, created_at) VALUES ('org-a', 'A', ?)",
+            ("2026-12-01T00:00:00+00:00",),
+        )
+        db.execute(
+            "INSERT INTO organizations (id, name, created_at) VALUES ('org-b', 'B', ?)",
+            ("2026-12-01T00:00:00+00:00",),
+        )
+        for project_id, organization_id in (
+            ("project-a1", "org-a"), ("project-a2", "org-a"), ("project-b1", "org-b")
+        ):
+            db.execute(
+                """INSERT INTO projects (id, name, base_url, created_at, organization_id)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (project_id, project_id, "https://example.com", "2026-12-01T00:00:00+00:00", organization_id),
+            )
+        for audit_id, project_id in (
+            ("audit-a1", "project-a1"), ("audit-a2", "project-a2"), ("audit-b1", "project-b1")
+        ):
+            created = "2026-12-01T00:00:00+00:00"
+            db.execute(
+                "INSERT INTO audits (id, project_id, status, created_at) VALUES (?, ?, 'queued', ?)",
+                (audit_id, project_id, created),
+            )
+            db.execute(
+                """INSERT INTO audit_queue
+                   (audit_id, max_pages, max_depth, timeout, status, attempt_count, created_at, updated_at)
+                   VALUES (?, 10, 2, 10, 'queued', 0, ?, ?)""",
+                (audit_id, created, created),
+            )
+
+    first = claim_next_job(path, worker_id="worker-a1", max_concurrent_per_tenant=1)
+    second = claim_next_job(path, worker_id="worker-b1", max_concurrent_per_tenant=1)
+    third = claim_next_job(path, worker_id="worker-none", max_concurrent_per_tenant=1)
+    assert first["audit_id"] == "audit-a1"
+    assert second["audit_id"] == "audit-b1"
+    assert third is None
+
+    _finish_success(
+        path, first["audit_id"], "worker-a1",
+        AuditReport(target="https://example.com", pages_crawled=1).model_dump_json(),
+    )
+    _finish_success(
+        path, second["audit_id"], "worker-b1",
+        AuditReport(target="https://example.com", pages_crawled=1).model_dump_json(),
+    )
+    next_a = claim_next_job(path, worker_id="worker-a2", max_concurrent_per_tenant=1)
+    assert next_a["audit_id"] == "audit-a2"
