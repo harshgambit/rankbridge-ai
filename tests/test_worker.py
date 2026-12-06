@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 from rankbridge import api
 from rankbridge.models import AuditReport
-from rankbridge.worker import claim_next_job, process_next_job
+from rankbridge.worker import _finish_success, claim_next_job, process_next_job
 
 
 API_KEY = "durable-worker-test-api-key-with-24-chars"
