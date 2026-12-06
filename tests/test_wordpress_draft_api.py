@@ -24,6 +24,7 @@ API_KEY = "wordpress-draft-test-api-key-at-least-24-chars"
 def setup_client(tmp_path, monkeypatch):
     monkeypatch.setenv("RANKBRIDGE_COOKIE_SECURE", "false")
     monkeypatch.setenv("RANKBRIDGE_TOKEN_ENCRYPTION_KEY", ENCRYPTION_KEY)
+    monkeypatch.setenv("RANKBRIDGE_WORDPRESS_STAGING_HOSTS", "example.com")
     monkeypatch.setenv("RANKBRIDGE_AI_API_KEY", "test-ai-key")
     monkeypatch.setenv("RANKBRIDGE_AI_MODEL", "test-model")
     monkeypatch.setattr(api, "validate_public_url", lambda url: url)
@@ -359,6 +360,7 @@ def test_approved_wordpress_draft_apply_and_rollback_are_explicit_and_verified(t
     assert no_confirmation.status_code == 400
     assert write_calls == []
 
+    monkeypatch.setenv("RANKBRIDGE_WORDPRESS_STAGING_HOSTS", "example.com")
     applied = client.post(
         f"/v1/integrations/wordpress/drafts/{draft_id}/apply",
         cookies=cookies,
@@ -376,6 +378,16 @@ def test_approved_wordpress_draft_apply_and_rollback_are_explicit_and_verified(t
     }]
     assert client.get("/v1/integrations/wordpress/drafts", cookies=cookies).json()[0]["execution_status"] == "applied"
 
+    monkeypatch.delenv("RANKBRIDGE_WORDPRESS_STAGING_HOSTS", raising=False)
+    blocked_rollback = client.post(
+        f"/v1/integrations/wordpress/drafts/{draft_id}/rollback",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"confirm": True},
+    )
+    assert blocked_rollback.status_code == 403
+    assert len(write_calls) == 1
+    monkeypatch.setenv("RANKBRIDGE_WORDPRESS_STAGING_HOSTS", "example.com")
     rolled_back = client.post(
         f"/v1/integrations/wordpress/drafts/{draft_id}/rollback",
         cookies=cookies,
