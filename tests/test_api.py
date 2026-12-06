@@ -66,6 +66,12 @@ def test_audit_job_is_persisted_and_report_can_be_retrieved(client, monkeypatch)
     assert result.status_code == 200
     assert result.json()["status"] == "completed"
     assert result.json()["report"]["pages_crawled"] == 1
+    progress = client.get(f"/v1/audits/{audit_id}/progress", headers=headers())
+    assert progress.status_code == 200
+    assert progress.json()["audit_id"] == audit_id
+    assert progress.json()["status"] == "completed"
+    assert progress.json()["stage"] == "completed"
+    assert progress.json()["pages_crawled"] == 0
     with api._connect(client.app.state.database_path) as db:
         queued = db.execute(
             "SELECT max_pages, max_depth, timeout, status, attempt_count FROM audit_queue WHERE audit_id = ?",
@@ -264,3 +270,9 @@ def test_activity_event_endpoint_requires_audit_read_scope(client):
     )
     response = client.get("/v1/events", headers=read_project_only)
     assert response.status_code == 403
+
+
+
+def test_audit_progress_endpoint_hides_unknown_audits(client):
+    response = client.get("/v1/audits/not-a-real-audit/progress", headers=headers())
+    assert response.status_code == 404
