@@ -1390,6 +1390,60 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             for row in rows
         ]
 
+    @app.post("/v1/audits/{audit_id}/cancel", status_code=202, dependencies=auth)
+    def cancel_audit(
+        audit_id: str,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_scope(principal, "audits:write")
+        sql = (
+            "SELECT a.id, a.status, p.organization_id, q.status AS queue_status "
+            "FROM audits a JOIN projects p ON p.id = a.project_id "
+            "LEFT JOIN audit_queue q ON q.audit_id = a.id WHERE a.id = ?"
+        )
+        params: tuple = (audit_id,)
+        if not principal.operator:
+            sql += " AND p.organization_id = ?"
+            params += (principal.organization_id,)
+        with _connect(db_path) as db:
+            row = db.execute(sql, params).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Audit not found.")
+            if row["status"] == "cancelled":
+                return {"audit_id": audit_id, "status": "cancelled"}
+            if row["status"] == "cancelling":
+                return {"audit_id": audit_id, "status": "cancelling"}
+            if row["status"] not in ("queued", "running") or row["queue_status"] is None:
+                raise HTTPException(status_code=409, detail="Only queued or running audits can be cancelled.")
+            now = _now()
+            if row["status"] == "queued":
+                db.execute(
+                    """UPDATE audit_queue SET status = 'failed', cancel_requested = 1,
+                       worker_id = NULL, lease_expires_at = NULL, updated_at = ?,
+                       last_error = 'Cancelled by user.' WHERE audit_id = ?""",
+                    (now, audit_id),
+                )
+                db.execute(
+                    "UPDATE audits SET status = 'cancelled', finished_at = ?, error = 'Cancelled by user.' WHERE id = ?",
+                    (now, audit_id),
+                )
+                action, status = "audit.cancelled", "cancelled"
+            else:
+                db.execute(
+                    "UPDATE audit_queue SET cancel_requested = 1, updated_at = ? WHERE audit_id = ?",
+                    (now, audit_id),
+                )
+                db.execute(
+                    "UPDATE audits SET status = 'cancelling', error = 'Cancellation requested.' WHERE id = ?",
+                    (audit_id,),
+                )
+                action, status = "audit.cancellation_requested", "cancelling"
+            record_tenant_event(
+                db, principal, action=action, resource_type="audit",
+                resource_id=audit_id, metadata={"status": status},
+            )
+        return {"audit_id": audit_id, "status": status}
+
     @app.get("/v1/audits/{audit_id}", response_model=AuditRead, dependencies=auth)
     def get_audit(audit_id: str, principal: RequestPrincipal = Depends(authenticate)):
         require_scope(principal, "audits:read")
