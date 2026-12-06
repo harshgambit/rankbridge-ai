@@ -1,4 +1,6 @@
 import json
+import os
+import sqlite3
 from pathlib import Path
 import typer
 from rich.console import Console
@@ -11,9 +13,25 @@ from .fixes import build_fix_plan, write_fix_plan
 from .models import AuditReport
 from .visibility import import_visibility_csv
 from .ai_analysis import analyze_report_with_ai
+from .tenancy import create_organization, create_tenant_api_key, initialize_tenant_schema, revoke_tenant_api_key
 
 app = typer.Typer(help="Audit a website for technical SEO and answer-readiness signals.")
 console = Console()
+
+
+def _tenant_database(path: Path) -> sqlite3.Connection:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(path)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys = ON")
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS projects (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL,
+            base_url TEXT NOT NULL, created_at TEXT NOT NULL
+        )
+    """)
+    initialize_tenant_schema(db)
+    return db
 
 
 @app.command()
@@ -116,6 +134,62 @@ def analyze_ai(
         raise typer.BadParameter(str(exc)) from exc
     console.print(f"Saved evidence-grounded AI analysis to {output_file}")
     console.print("AI output is advisory; no website changes were made.")
+
+
+@app.command("tenant-create")
+def tenant_create(
+    name: str = typer.Option(..., "--name", help="Organization name."),
+    identity_provider: str = typer.Option(..., "--identity-provider", help="Trusted IdP issuer identifier."),
+    external_subject: str = typer.Option(..., "--external-subject", help="Subject from an already-verified IdP identity."),
+    email: str | None = typer.Option(None, "--email", help="Email from the verified identity token."),
+    key_name: str = typer.Option("Initial API key", "--key-name"),
+    scopes: str = typer.Option("projects:read,projects:write,audits:read,audits:write", "--scopes"),
+    database: Path = typer.Option(None, "--database", help="SQLite path; defaults to RANKBRIDGE_DATABASE_PATH or rankbridge.sqlite3."),
+):
+    """Provision an organization and one tenant API key from a trusted local operator shell.
+
+    This command does not verify identities. Only supply an issuer/subject obtained
+    from a separately verified identity-provider flow.
+    """
+    db_path = database or Path(os.getenv("RANKBRIDGE_DATABASE_PATH", "rankbridge.sqlite3"))
+    scope_list = [scope.strip() for scope in scopes.split(",") if scope.strip()]
+    try:
+        with _tenant_database(db_path) as db:
+            organization_id, user_id = create_organization(
+                db, name=name, identity_provider=identity_provider,
+                external_subject=external_subject, email=email,
+            )
+            key_id, raw_key = create_tenant_api_key(
+                db, organization_id=organization_id, name=key_name, scopes=scope_list,
+            )
+    except (ValueError, sqlite3.Error) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    console.print(f"Organization created: {organization_id}")
+    console.print(f"Owner user record: {user_id}")
+    console.print(f"API key ID: {key_id}")
+    console.print("[bold yellow]Copy this API key now. It is shown only once:[/bold yellow]")
+    console.print(raw_key)
+    console.print("This is trusted local provisioning, not OIDC login or self-service signup.")
+
+
+@app.command("tenant-key-revoke")
+def tenant_key_revoke(
+    organization_id: str = typer.Option(..., "--organization-id"),
+    key_id: str = typer.Option(..., "--key-id"),
+    database: Path = typer.Option(None, "--database", help="SQLite path; defaults to RANKBRIDGE_DATABASE_PATH or rankbridge.sqlite3."),
+):
+    """Revoke a tenant API key owned by the specified organization."""
+    db_path = database or Path(os.getenv("RANKBRIDGE_DATABASE_PATH", "rankbridge.sqlite3"))
+    try:
+        with _tenant_database(db_path) as db:
+            revoked = revoke_tenant_api_key(
+                db, organization_id=organization_id, key_id=key_id,
+            )
+    except sqlite3.Error as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    if not revoked:
+        raise typer.BadParameter("Active API key not found for that organization.")
+    console.print(f"Revoked tenant API key {key_id}.")
 
 
 if __name__ == "__main__":
