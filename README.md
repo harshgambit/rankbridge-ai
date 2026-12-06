@@ -63,7 +63,7 @@ AEO heuristics are advisory, not a measure of whether an AI system will cite a p
 
 ## Project status
 
-Early MVP currently includes a Python CLI and SDK, bounded crawler, sitemap and robots diagnostics, deterministic technical SEO/AEO checks, JSON/HTML reports, preview-only remediation plans, JSON-LD structural analysis, an authenticated self-hosted FastAPI service with SQLite project/audit history and bounded in-process jobs, and an optional stdio MCP server. The API now supports organization-scoped API keys and activity history, but remains a self-hosted MVP rather than production SaaS. JavaScript rendering, hosted dashboard, domain ownership verification, durable distributed workers, Google Search Console/Bing integrations, CMS integrations, and approved fix execution are not implemented yet.
+RankBridge AI includes a Python CLI and SDK, bounded crawler, sitemap and robots diagnostics, deterministic technical SEO/AEO checks, JSON/HTML reports, preview-only remediation plans, JSON-LD structural analysis, an authenticated self-hosted FastAPI dashboard, organization-scoped API keys and activity history, durable SQLite-backed audit jobs with a dedicated worker, Google Search Console integration, and approval-controlled WordPress title/excerpt updates. It remains a self-hosted single-node product rather than production SaaS. JavaScript rendering, domain ownership verification, multi-host distributed workers, Bing Webmaster Tools, broader CMS adapters, billing and hosted SaaS operations remain planned.
 
 ## Development
 
