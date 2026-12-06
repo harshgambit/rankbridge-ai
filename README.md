@@ -21,6 +21,7 @@ The audit writes `rankbridge-report.json` and `rankbridge-report.html` in the cu
 
 ## Current checks
 
+- Bounded same-host crawling from the start URL and discovered sitemap URLs
 - HTTP response status
 - Missing or unusually long page titles
 - Missing meta descriptions and canonical links
@@ -35,18 +36,18 @@ AEO heuristics are advisory, not a measure of whether an AI system will cite a p
 ## Safety
 
 - Only absolute HTTP(S) URLs are accepted.
-- Non-public IP resolutions and localhost are blocked.
+- Non-public IP resolutions and localhost are blocked before requests.
 - Redirects are not followed.
 - `robots.txt` is respected by default.
 - Page count, crawl depth, timeout and response size are bounded.
 - Downloaded JavaScript is never executed.
 - This MVP produces recommendations only; it does not modify websites or CMS content.
 
-These are initial defense-in-depth controls, not a guarantee against every network attack. A production hosted crawler needs network-level egress filtering, domain ownership verification, tenant isolation, quotas, and security review. Only audit websites you own or are authorized to assess.
+**Deployment warning:** application-level DNS checks alone cannot fully prevent DNS rebinding. A production hosted crawler needs network-level egress filtering, domain ownership verification, tenant isolation, quotas, and security review. Only audit websites you own or are authorized to assess.
 
 ## Project status
 
-Early MVP: Python CLI, crawler, deterministic audit engine, JSON/HTML reporting, and initial tests. Sitemap ingestion, JavaScript rendering, authenticated API, hosted dashboard, CMS integrations, approval workflows, historical monitoring, and MCP server are planned—not yet implemented.
+Early MVP: Python CLI, crawler, sitemap seeding, deterministic audit engine, JSON/HTML reporting, and initial tests. JavaScript rendering, authenticated API, hosted dashboard, CMS integrations, approval workflows, historical monitoring, and MCP server are planned—not yet implemented.
 
 ## Development
 
