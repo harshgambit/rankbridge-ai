@@ -1,9 +1,12 @@
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from rankbridge import api
 from rankbridge.models import AuditReport
-from rankbridge.worker import _finish_success, _persist_progress, claim_next_job, process_next_job
+from rankbridge.worker import (
+    _finish_success, _persist_progress, claim_next_job, process_next_job,
+    prune_retained_data,
+)
 
 
 API_KEY = "durable-worker-test-api-key-with-24-chars"
@@ -349,3 +352,97 @@ def test_expired_lease_recovery_preserves_last_durable_progress(tmp_path):
         "pages_skipped": 2,
         "pages_discovered": 24,
     }
+
+
+
+def test_retention_prunes_only_old_terminal_audits_and_expired_activity(tmp_path):
+    path = make_database(tmp_path)
+    now = datetime(2026, 12, 7, tzinfo=timezone.utc)
+    old = (now - timedelta(days=100)).isoformat()
+    recent = (now - timedelta(days=10)).isoformat()
+    with api._connect(path) as db:
+        db.execute(
+            "INSERT INTO organizations (id, name, created_at) VALUES (?, ?, ?)",
+            ("retention-org", "Retention test", old),
+        )
+        rows = [
+            ("old-completed", "completed", old),
+            ("old-failed", "failed", old),
+            ("old-protected", "completed", old),
+            ("recent-completed", "completed", recent),
+            ("active-running", "running", None),
+        ]
+        for audit_id, status, finished_at in rows:
+            db.execute(
+                """INSERT INTO audits (id, project_id, status, created_at, finished_at)
+                   VALUES (?, 'worker-project', ?, ?, ?)""",
+                (audit_id, status, old, finished_at),
+            )
+            db.execute(
+                """INSERT INTO audit_queue
+                   (audit_id, max_pages, max_depth, timeout, status, attempt_count, created_at, updated_at)
+                   VALUES (?, 10, 2, 10, ?, 1, ?, ?)""",
+                (audit_id, status if status != "running" else "running", old, old),
+            )
+            db.execute(
+                """INSERT INTO audit_progress
+                   (audit_id, stage, pages_crawled, pages_skipped, updated_at)
+                   VALUES (?, 'completed', 2, 0, ?)""",
+                (audit_id, old),
+            )
+        db.execute(
+            """INSERT INTO wordpress_drafts
+               (id, organization_id, site_url, post_id, post_link, audit_id,
+                current_title, current_excerpt, proposed_title, proposed_excerpt,
+                rationale, based_on_codes_json, limitations_json, provider_model,
+                created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            ("protected-draft", "retention-org", "https://example.com", 1,
+             "https://example.com/post", "old-protected", "old title", "old excerpt",
+             "new title", "new excerpt", "reason", "[]", "[]", "test-model", old, old),
+        )
+        db.execute(
+            """INSERT INTO tenant_audit_events
+               (id, organization_id, action, resource_type, resource_id, metadata_json, created_at)
+               VALUES ('old-event', 'retention-org', 'audit.completed', 'audit', 'old-completed', '{}', ?)""",
+            (old,),
+        )
+        db.execute(
+            """INSERT INTO tenant_audit_events
+               (id, organization_id, action, resource_type, resource_id, metadata_json, created_at)
+               VALUES ('recent-event', 'retention-org', 'audit.completed', 'audit', 'recent-completed', '{}', ?)""",
+            (recent,),
+        )
+
+    result = prune_retained_data(
+        path, audit_retention_days=30, activity_retention_days=90,
+        batch_size=100, now=now,
+    )
+    assert result == {"audits_deleted": 2, "activity_events_deleted": 1}
+    with api._connect(path) as db:
+        remaining = {
+            row["id"] for row in db.execute("SELECT id FROM audits")
+        }
+        queue_ids = {
+            row["audit_id"] for row in db.execute("SELECT audit_id FROM audit_queue")
+        }
+        progress_ids = {
+            row["audit_id"] for row in db.execute("SELECT audit_id FROM audit_progress")
+        }
+        event_ids = {
+            row["id"] for row in db.execute("SELECT id FROM tenant_audit_events")
+        }
+    assert "old-completed" not in remaining
+    assert "old-failed" not in remaining
+    assert {"old-protected", "recent-completed", "active-running"} <= remaining
+    assert "old-completed" not in queue_ids and "old-completed" not in progress_ids
+    assert "old-protected" in queue_ids and "old-protected" in progress_ids
+    assert event_ids == {"recent-event"}
+
+
+def test_retention_is_disabled_by_default(tmp_path, monkeypatch):
+    path = make_database(tmp_path)
+    monkeypatch.delenv("RANKBRIDGE_AUDIT_RETENTION_DAYS", raising=False)
+    monkeypatch.delenv("RANKBRIDGE_ACTIVITY_RETENTION_DAYS", raising=False)
+    result = prune_retained_data(path)
+    assert result == {"audits_deleted": 0, "activity_events_deleted": 0}
