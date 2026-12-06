@@ -63,7 +63,7 @@ AEO heuristics are advisory, not a measure of whether an AI system will cite a p
 
 ## Project status
 
-Early MVP: Python CLI, crawler, sitemap seeding, deterministic audit engine, JSON/HTML reporting, preview-only fix planner, site-wide duplicate metadata detection, canonical URL checks, response-header preservation, `X-Robots-Tag` indexability checks, sitemap coverage, robots exclusions, redirect response reporting, evidence-based broken internal-link detection, and improved canonical/robots directive analysis. JavaScript rendering, authenticated API, hosted dashboard, CMS integrations, approved fix execution, historical monitoring, and MCP server are planned—not yet implemented.
+Early MVP currently includes a Python CLI and SDK, bounded crawler, sitemap and robots diagnostics, deterministic technical SEO/AEO checks, JSON/HTML reports, preview-only remediation plans, JSON-LD structural analysis, an authenticated self-hosted FastAPI service with SQLite project/audit history and bounded in-process jobs, and an optional stdio MCP server. The API is single-operator and self-hosted; it is not production multi-tenant SaaS. JavaScript rendering, hosted dashboard, domain ownership verification, durable distributed workers, Google Search Console/Bing integrations, CMS integrations, and approved fix execution are not implemented yet.
 
 ## Development
 
