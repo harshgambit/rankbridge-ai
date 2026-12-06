@@ -291,7 +291,11 @@ query or page snapshot with
 access to the exact selected property, accepts date ranges up to 400 days, and
 stores tenant-scoped snapshots. Read history with
 `GET /v1/integrations/google-search-console/syncs`. Disconnect with
-`DELETE /v1/integrations/google-search-console`.
+`DELETE /v1/integrations/google-search-console`; this revokes the Google
+refresh token first and then removes the local encrypted credential. If Google
+is unreachable, local disconnection still completes and the API returns
+`provider_revocation: not_confirmed` so the operator can revoke access from
+the Google account security page.
 
 This integration is read-only and self-hosted. It does not modify Search
 Console settings or website content. Configure HTTPS and secure cookies before
