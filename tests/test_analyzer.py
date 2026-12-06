@@ -98,3 +98,22 @@ def test_old_audit_json_remains_compatible():
     })
     assert report.sitemap_urls_discovered == 0
     assert report.robots_blocked_urls == []
+
+
+def test_broken_internal_link_detected_when_destination_was_crawled():
+    home = '<html><head><title>Home</title></head><body><main><h1>Home</h1><a href="/missing">Missing</a></main></body></html>'
+    report = build_report("https://example.com/", [
+        {"url": "https://example.com/", "status": 200, "html": home},
+        {"url": "https://example.com/missing", "status": 404, "html": ""},
+    ], 0, [])
+    finding = next(f for f in report.findings if f.code == "BROKEN_INTERNAL_LINK")
+    assert finding.url == "https://example.com/"
+    assert "HTTP 404" in finding.detail
+
+
+def test_uncrawled_internal_link_is_not_claimed_broken():
+    home = '<html><head><title>Home</title></head><body><main><h1>Home</h1><a href="/not-fetched">Link</a></main></body></html>'
+    report = build_report("https://example.com/", [
+        {"url": "https://example.com/", "status": 200, "html": home},
+    ], 0, [])
+    assert "BROKEN_INTERNAL_LINK" not in {f.code for f in report.findings}
