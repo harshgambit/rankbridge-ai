@@ -42,6 +42,18 @@ class FixPlan(BaseModel):
 
 # Only propose narrowly-scoped, human-reviewable changes. Never invent page copy.
 _RULES: dict[str, dict] = {
+    "CANONICAL_MULTIPLE": {
+        "title": "Resolve multiple canonical declarations",
+        "change": "Inspect the rendered HTML and templates, then retain one canonical declaration that matches the intended preferred URL.",
+        "risk": "high", "approval": True,
+        "notes": ["Conflicting canonical signals can make URL consolidation ambiguous."],
+    },
+    "SITEMAP_CANONICAL_MISMATCH": {
+        "title": "Align sitemap and canonical signals",
+        "change": "Confirm the preferred canonical URL and ensure the sitemap lists the intended canonical URL.",
+        "risk": "high", "approval": True,
+        "notes": ["Do not change sitemap or canonical values until the intended URL is verified."],
+    },
     "CANONICAL_INVALID": {
         "title": "Correct canonical URL format",
         "change": "Set a valid absolute HTTP(S) canonical URL only after confirming the preferred URL.",
