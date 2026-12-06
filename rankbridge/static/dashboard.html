@@ -20,7 +20,8 @@
       <p>Run evidence-based technical SEO and answer-readiness audits. Track findings over time and keep every proposed change under human control.</p>
     </section>
     <section id="connect-panel" class="panel connect-panel">
-      <div><h2>Connect your local RankBridge API</h2><p>Your API key stays in this browser tab and is not saved to storage.</p></div>
+      <div><h2>Sign in to RankBridge AI</h2><p>Use your configured identity provider, or connect with a local API key.</p></div>
+      <button id="login-button" type="button">Sign in with your identity provider</button>
       <form id="connect-form" class="connect-form">
         <label for="api-key">API key</label>
         <input id="api-key" type="password" autocomplete="off" placeholder="Paste RANKBRIDGE_API_KEY" required>
@@ -29,7 +30,7 @@
       <p id="connect-message" class="message" role="status"></p>
     </section>
     <section id="workspace" hidden>
-      <div class="section-heading"><div><div class="eyebrow">WORKSPACE</div><h2>Your projects</h2></div><button id="refresh-projects" class="button-secondary">Refresh</button></div>
+      <div class="section-heading"><div><div class="eyebrow">WORKSPACE</div><h2>Your projects</h2></div><div><button id="refresh-projects" class="button-secondary">Refresh</button> <button id="logout-button" class="button-secondary">Sign out</button></div></div>
       <section class="panel">
         <h3>Add a website</h3>
         <form id="project-form" class="project-form">

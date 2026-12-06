@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, status
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
@@ -34,6 +34,7 @@ class RequestPrincipal:
     scopes: frozenset[str]
     operator: bool = False
     key_id: str | None = None
+    actor_user_id: str | None = None
 
 
 class ProjectCreate(BaseModel):
@@ -158,28 +159,56 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         if not configured_key or len(configured_key) < 24:
             raise RuntimeError("Set RANKBRIDGE_API_KEY to a random secret of at least 24 characters.")
 
-    def authenticate(authorization: str | None = Header(default=None)) -> RequestPrincipal:
-        if not authorization or not authorization.startswith("Bearer "):
+    def authenticate(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        cookie_header: str | None = Header(default=None, alias="Cookie"),
+        csrf_header: str | None = Header(default=None, alias="X-CSRF-Token"),
+    ) -> RequestPrincipal:
+        # Prefer an explicit API key when supplied; otherwise accept an authenticated
+        # browser session. Unsafe browser requests must prove possession of the CSRF token.
+        if authorization and authorization.startswith("Bearer "):
+            supplied = authorization[7:]
+            if configured_key and hmac.compare_digest(supplied, configured_key):
+                return RequestPrincipal(organization_id=None, scopes=ALL_SCOPES, operator=True)
+            with _connect(db_path) as db:
+                tenant_key = authenticate_tenant_api_key(db, supplied)
+            if tenant_key is not None:
+                return RequestPrincipal(
+                    organization_id=tenant_key.organization_id,
+                    scopes=tenant_key.scopes,
+                    key_id=tenant_key.key_id,
+                )
+        from http.cookies import SimpleCookie
+        from .browser_auth import authenticate_browser_session, verify_session_csrf
+        cookie = SimpleCookie()
+        try:
+            cookie.load(cookie_header or "")
+            token = cookie["rb_session"].value
+        except Exception:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or missing API credentials.",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        supplied = authorization[7:]
-        if configured_key and hmac.compare_digest(supplied, configured_key):
-            return RequestPrincipal(organization_id=None, scopes=ALL_SCOPES, operator=True)
         with _connect(db_path) as db:
-            tenant_key = authenticate_tenant_api_key(db, supplied)
-        if tenant_key is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or missing API credentials.",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+            session = authenticate_browser_session(db, token=token)
+            if session is None:
+                raise HTTPException(status_code=401, detail="Browser session is invalid or expired.")
+            if request.method not in {"GET", "HEAD", "OPTIONS"}:
+                try:
+                    csrf_cookie = cookie["rb_csrf"].value
+                except KeyError:
+                    raise HTTPException(status_code=403, detail="CSRF cookie is missing.")
+                if (not csrf_header or not hmac.compare_digest(csrf_cookie, csrf_header)
+                        or not verify_session_csrf(
+                            db, session_id=session.session_id, csrf_token=csrf_header,
+                        )):
+                    raise HTTPException(status_code=403, detail="CSRF token is invalid.")
         return RequestPrincipal(
-            organization_id=tenant_key.organization_id,
-            scopes=tenant_key.scopes,
-            key_id=tenant_key.key_id,
+            organization_id=session.organization_id,
+            scopes=ALL_SCOPES,
+            actor_user_id=session.user_id,
         )
 
     def require_scope(principal: RequestPrincipal, scope: str) -> None:
@@ -205,12 +234,12 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             return
         db.execute(
             """INSERT INTO tenant_audit_events
-               (id, organization_id, actor_key_id, action, resource_type,
+               (id, organization_id, actor_user_id, actor_key_id, action, resource_type,
                 resource_id, metadata_json, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
-                str(uuid.uuid4()), principal.organization_id, principal.key_id,
-                action, resource_type, resource_id,
+                str(uuid.uuid4()), principal.organization_id, principal.actor_user_id,
+                principal.key_id, action, resource_type, resource_id,
                 json.dumps(metadata or {}, separators=(",", ":")), _now(),
             ),
         )
