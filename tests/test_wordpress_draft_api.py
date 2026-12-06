@@ -2,6 +2,7 @@ import base64
 import json
 import secrets
 import uuid
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import httpx
@@ -81,19 +82,21 @@ def test_wordpress_ai_draft_is_saved_and_decision_never_publishes(tmp_path, monk
     add_audit(client, organization_id)
     calls = []
 
-    def fake_get(url, **kwargs):
-        calls.append(("GET", url))
+    def fake_stream(method, url, **kwargs):
+        calls.append((method, url))
         assert kwargs["auth"] == ("subscriber", "read-only-application-password")
-        return SimpleNamespace(
+        payload = {
+            "id": 7, "status": "publish",
+            "link": "https://example.com/seo-basics/",
+            "title": {"rendered": ""},
+            "excerpt": {"rendered": "<p>Current excerpt.</p>"},
+            "content": {"rendered": "<p>Existing page facts.</p>"},
+        }
+        response = SimpleNamespace(
             raise_for_status=lambda: None,
-            json=lambda: {
-                "id": 7, "status": "publish",
-                "link": "https://example.com/seo-basics/",
-                "title": {"rendered": ""},
-                "excerpt": {"rendered": "<p>Current excerpt.</p>"},
-                "content": {"rendered": "<p>Existing page facts.</p>"},
-            },
+            iter_bytes=lambda: [json.dumps(payload).encode("utf-8")],
         )
+        return nullcontext(response)
 
     def fake_draft(**kwargs):
         assert kwargs["title"] == ""
@@ -109,7 +112,7 @@ def test_wordpress_ai_draft_is_saved_and_decision_never_publishes(tmp_path, monk
             provider_model="mock-model",
         )
 
-    monkeypatch.setattr(httpx, "get", fake_get)
+    monkeypatch.setattr(httpx, "stream", fake_stream)
     monkeypatch.setattr("rankbridge.wordpress_drafts.draft_wordpress_metadata", fake_draft)
     created = client.post(
         "/v1/integrations/wordpress/drafts",
