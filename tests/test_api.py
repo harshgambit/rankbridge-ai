@@ -137,3 +137,11 @@ def test_dashboard_and_static_assets_are_served(client):
     assert script.status_code == 200
     assert "localStorage" not in script.text
     assert "sessionStorage" not in script.text
+
+
+def test_project_name_cannot_be_whitespace(client):
+    response = client.post(
+        "/v1/projects", headers=headers(),
+        json={"name": "   ", "base_url": "https://example.com"},
+    )
+    assert response.status_code == 422
