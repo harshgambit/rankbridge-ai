@@ -16,6 +16,10 @@ class PageResult(BaseModel):
     status_code: int
     title: str = ""
     description: str = ""
+    canonical_url: str = ""
+    meta_robots: list[str] = Field(default_factory=list)
+    x_robots_tag: str = ""
+    noindex_detected: bool = False
     response_headers: dict[str, str] = Field(default_factory=dict)
     headings: list[str] = Field(default_factory=list)
     internal_links: int = 0
