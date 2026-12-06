@@ -145,3 +145,76 @@ def test_project_name_cannot_be_whitespace(client):
         json={"name": "   ", "base_url": "https://example.com"},
     )
     assert response.status_code == 422
+
+
+
+def _tenant_headers(client, subject, scopes=("projects:read", "projects:write", "audits:read", "audits:write")):
+    from rankbridge.tenancy import create_organization, create_tenant_api_key
+
+    with api._connect(client.app.state.database_path) as db:
+        organization_id, _ = create_organization(
+            db, name=f"Org {subject}", identity_provider="test-oidc",
+            external_subject=subject,
+        )
+        _, raw_key = create_tenant_api_key(
+            db, organization_id=organization_id, name="integration-test", scopes=scopes,
+        )
+    return {"Authorization": f"Bearer {raw_key}"}, organization_id
+
+
+def test_tenant_api_keys_are_scoped_to_their_organization(client):
+    headers_a, org_a = _tenant_headers(client, "tenant-a")
+    headers_b, _ = _tenant_headers(client, "tenant-b")
+
+    project_a = client.post(
+        "/v1/projects", headers=headers_a,
+        json={"name": "Tenant A site", "base_url": "https://a.example.com"},
+    )
+    project_b = client.post(
+        "/v1/projects", headers=headers_b,
+        json={"name": "Tenant B site", "base_url": "https://b.example.com"},
+    )
+    assert project_a.status_code == 201
+    assert project_b.status_code == 201
+
+    visible = client.get("/v1/projects", headers=headers_a)
+    assert visible.status_code == 200
+    assert [item["id"] for item in visible.json()] == [project_a.json()["id"]]
+
+    hidden_detail = client.get(
+        f"/v1/projects/{project_b.json()['id']}", headers=headers_a,
+    )
+    assert hidden_detail.status_code == 404
+
+    with api._connect(client.app.state.database_path) as db:
+        owner = db.execute(
+            "SELECT organization_id FROM projects WHERE id = ?",
+            (project_a.json()["id"],),
+        ).fetchone()
+    assert owner["organization_id"] == org_a
+
+
+def test_tenant_api_key_scope_is_enforced_on_write_routes(client):
+    read_headers, _ = _tenant_headers(client, "read-only", scopes=("projects:read",))
+    response = client.post(
+        "/v1/projects", headers=read_headers,
+        json={"name": "Should not exist", "base_url": "https://example.com"},
+    )
+    assert response.status_code == 403
+    assert client.get("/v1/projects", headers=read_headers).status_code == 200
+
+
+def test_tenant_key_cannot_read_another_organizations_audit(client):
+    headers_a, _ = _tenant_headers(client, "audit-owner-a")
+    headers_b, _ = _tenant_headers(client, "audit-owner-b")
+    project = client.post(
+        "/v1/projects", headers=headers_b,
+        json={"name": "Private site", "base_url": "https://private.example.com"},
+    ).json()
+    with api._connect(client.app.state.database_path) as db:
+        db.execute(
+            "INSERT INTO audits (id, project_id, status, created_at) VALUES (?, ?, 'completed', ?)",
+            ("private-audit", project["id"], "2026-12-06T00:00:00+00:00"),
+        )
+    response = client.get("/v1/audits/private-audit", headers=headers_a)
+    assert response.status_code == 404
