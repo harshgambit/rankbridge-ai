@@ -189,7 +189,7 @@ RankBridge can summarize a CSV export from the Google Search Console Performance
 rankbridge visibility .\gsc-queries.csv --output .\visibility.json
 ```
 
-The importer reports clicks, impressions, CTR, and impression-weighted average position, plus the top 20 queries or pages. It rejects malformed rows and records warnings. These are imported Search Console observations and are kept separate from RankBridge's heuristic audit score. The current release does not yet connect to the Search Console or Bing APIs automatically; users must export and import the CSV themselves.
+The importer reports clicks, impressions, CTR, and impression-weighted average position, plus the top 20 queries or pages. It rejects malformed rows and records warnings. These are imported Search Console observations and are kept separate from RankBridge's heuristic audit score. The optional Google OAuth integration and scheduled Search Console refresh workflow are documented below; Bing API integration remains planned.
 
 
 ## Optional AI analysis
@@ -302,20 +302,34 @@ stores tenant-scoped snapshots. Read history with
 refresh token first and then removes the local encrypted credential. If Google
 is unreachable, local disconnection still completes and the API returns
 `provider_revocation: not_confirmed` so the operator can revoke access from
-the Google account security page.
+the Google account security page. Disconnecting also pauses all schedules for
+that workspace.
+
+Create or update an automatic refresh with
+`POST /v1/integrations/google-search-console/schedules` and JSON fields
+`site_url`, optional `dimension` (`query` or `page`), `row_limit`
+(maximum 25,000), `lookback_days` (7–90) and `frequency_hours` (6–168).
+List schedules with `GET .../schedules`; pause/resume with
+`POST .../schedules/{schedule_id}/pause` or `/resume`; delete with
+`DELETE .../schedules/{schedule_id}`. The dedicated worker checks due
+schedules once per minute, processes up to three per pass and rechecks owner
+permissions before each sync. Scheduled windows end three days before the run
+date. Each workspace is limited to five active schedules by default; set
+`RANKBRIDGE_TENANT_MAX_GSC_SCHEDULES` to change the cap.
 
 This integration is read-only and self-hosted. It does not modify Search
 Console settings or website content. Configure HTTPS and secure cookies before
 using it outside local development. Google OAuth consent-screen verification,
-provider quotas, automated data sync and independent security review remain
-deployment/operator responsibilities.
+provider quotas and independent security review remain deployment/operator
+responsibilities.
 
 
-The dashboard also exposes the optional Google Search Console connection and
-on-demand sync workflow for browser-session users. Connect Google, choose an
-owner-level property, select a date range and query/page dimension, then review
-saved snapshots in the dashboard. API-key-only sessions retain CSV import but
-do not display Google OAuth controls.
+The dashboard exposes the optional Google Search Console connection,
+on-demand sync, comparisons and automatic refresh schedules for browser-session
+users. Connect Google, choose an owner-level property, select a date range and
+query/page dimension, then review saved snapshots. Create a schedule to keep
+history refreshed automatically; schedules can be paused, resumed or deleted.
+API-key-only sessions retain CSV import but do not display Google OAuth controls.
 
 
 Compare a selected date range with the immediately preceding equal-length
