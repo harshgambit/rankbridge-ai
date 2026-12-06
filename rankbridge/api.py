@@ -7,6 +7,7 @@ resource route. Optional self-hosted OIDC browser login is available when explic
 import asyncio
 import hashlib
 import hmac
+import ipaddress
 import json
 import math
 import os
@@ -252,7 +253,42 @@ def _initialize_database(db_path: str) -> None:
             CREATE INDEX IF NOT EXISTS idx_audit_queue_status_created
                 ON audit_queue(status, created_at ASC);
         """)
-        queue_columns = {row["name"] for row in db.execute("PRAGMA table_info(audit_queue)")}
+        domain_schema = db.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'domain_verifications'"
+        ).fetchone()
+        if domain_schema and "'dns_txt'" not in (domain_schema["sql"] or ""):
+            # Expand the method CHECK constraint for databases created before DNS TXT support.
+            db.execute("DROP INDEX IF EXISTS idx_domain_verifications_project")
+            db.execute("ALTER TABLE domain_verifications RENAME TO domain_verifications_legacy")
+            db.execute("""
+                CREATE TABLE domain_verifications (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    organization_id TEXT,
+                    hostname TEXT NOT NULL,
+                    origin TEXT NOT NULL,
+                    verification_path TEXT NOT NULL,
+                    token_hash TEXT NOT NULL,
+                    method TEXT NOT NULL CHECK(method IN ('https_file', 'dns_txt')),
+                    status TEXT NOT NULL CHECK(status IN ('pending', 'verified', 'expired')),
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    verified_at TEXT
+                )
+            """)
+            db.execute(
+                """INSERT INTO domain_verifications
+                   SELECT id, project_id, organization_id, hostname, origin,
+                          verification_path, token_hash, method, status,
+                          created_at, expires_at, verified_at
+                   FROM domain_verifications_legacy"""
+            )
+            db.execute("DROP TABLE domain_verifications_legacy")
+            db.execute(
+                """CREATE INDEX IF NOT EXISTS idx_domain_verifications_project
+                   ON domain_verifications(project_id, created_at DESC)"""
+            )
+                queue_columns = {row["name"] for row in db.execute("PRAGMA table_info(audit_queue)")}
         if "cancel_requested" not in queue_columns:
             db.execute("ALTER TABLE audit_queue ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0")
         db.execute(
@@ -2458,6 +2494,10 @@ class WordPressDraftRequest(BaseModel):
 class WordPressExecutionConfirmation(BaseModel):
     confirm: bool = False
 
+class DomainVerificationCreate(BaseModel):
+    method: Literal["https_file", "dns_txt"] = "https_file"
+
+
 class WordPressLockResolution(BaseModel):
     confirm_manual_review: bool = False
     comment: str = Field(min_length=5, max_length=500)
@@ -2615,7 +2655,7 @@ def _initialize_database(db_path: str) -> None:
                 origin TEXT NOT NULL,
                 verification_path TEXT NOT NULL,
                 token_hash TEXT NOT NULL,
-                method TEXT NOT NULL CHECK(method IN ('https_file')),
+                method TEXT NOT NULL CHECK(method IN ('https_file', 'dns_txt')),
                 status TEXT NOT NULL CHECK(status IN ('pending', 'verified', 'expired')),
                 created_at TEXT NOT NULL,
                 expires_at TEXT NOT NULL,
@@ -2915,9 +2955,10 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
 
     @app.post("/v1/projects/{project_id}/domain-verifications", status_code=201, dependencies=auth)
     def create_domain_verification(
-        project_id: str, principal: RequestPrincipal = Depends(authenticate),
+        project_id: str, payload: DomainVerificationCreate = DomainVerificationCreate(),
+        principal: RequestPrincipal = Depends(authenticate),
     ):
-        """Create a one-time HTTPS file challenge for the project's exact hostname."""
+        """Create a one-time HTTPS file or DNS TXT challenge for the project's hostname."""
         require_scope(principal, "projects:write")
         clause, params = project_filter(principal)
         with _connect(db_path) as db:
@@ -2928,17 +2969,27 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             if project is None:
                 raise HTTPException(status_code=404, detail="Project not found.")
             parsed = urlsplit(project["base_url"])
-            if parsed.scheme != "https" or not parsed.hostname:
+            if not parsed.hostname:
+                raise HTTPException(status_code=422, detail="Project URL must include a hostname.")
+            hostname = parsed.hostname.rstrip(".").lower()
+            if payload.method == "https_file" and parsed.scheme != "https":
                 raise HTTPException(
                     status_code=422,
-                    detail="Domain verification requires the project URL to use HTTPS.",
+                    detail="HTTPS file verification requires the project URL to use HTTPS.",
                 )
-            hostname = parsed.hostname.rstrip(".").lower()
-            origin = f"{parsed.scheme}://{parsed.netloc}"
+            if payload.method == "dns_txt":
+                try:
+                    ipaddress.ip_address(hostname)
+                except ValueError:
+                    pass
+                else:
+                    raise HTTPException(status_code=422, detail="DNS TXT verification requires a domain hostname, not an IP address.")
+            origin = f"{parsed.scheme}://{parsed.netloc}" if payload.method == "https_file" else ""
             verification_id = str(uuid.uuid4())
             token = secrets.token_urlsafe(32)
             verification_path = (
                 "/.well-known/rankbridge-verification/" + verification_id + ".txt"
+                if payload.method == "https_file" else ""
             )
             now = datetime.now(timezone.utc)
             expires_at = (now + timedelta(hours=24)).isoformat()
@@ -2951,34 +3002,49 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 """INSERT INTO domain_verifications
                    (id, project_id, organization_id, hostname, origin, verification_path,
                     token_hash, method, status, created_at, expires_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, 'https_file', 'pending', ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)""",
                 (
                     verification_id, project_id, project["organization_id"],
                     hostname, origin, verification_path,
                     hashlib.sha256(token.encode("utf-8")).hexdigest(),
-                    now.isoformat(), expires_at,
+                    payload.method, now.isoformat(), expires_at,
                 ),
             )
             record_tenant_event(
                 db, principal, action="project.domain_verification.created",
                 resource_type="project", resource_id=project_id,
-                metadata={"hostname": hostname, "method": "https_file"},
+                metadata={"hostname": hostname, "method": payload.method},
             )
-        return {
+        response = {
             "id": verification_id,
             "project_id": project_id,
             "hostname": hostname,
-            "method": "https_file",
+            "method": payload.method,
             "status": "pending",
-            "file_path": verification_path,
             "verification_token": token,
             "expires_at": expires_at,
-            "instructions": (
-                "Create the exact file at the supplied path on this HTTPS host. "
-                "Its UTF-8 contents must be the verification token with no other text. "
-                "Then call the verify endpoint. The token is shown only once."
-            ),
         }
+        if payload.method == "https_file":
+            response.update({
+                "file_path": verification_path,
+                "instructions": (
+                    "Create the exact file at the supplied path on this HTTPS host. "
+                    "Its UTF-8 contents must be the verification token with no other text. "
+                    "Then call the verify endpoint. The token is shown only once."
+                ),
+            })
+        else:
+            response.update({
+                "dns_record_name": "_rankbridge-verification." + hostname,
+                "dns_record_type": "TXT",
+                "dns_record_value": token,
+                "instructions": (
+                    "Create a DNS TXT record with the supplied name and exact value. "
+                    "Wait for DNS propagation, then call the verify endpoint. "
+                    "The token is shown only once."
+                ),
+            })
+        return response
 
     @app.get("/v1/projects/{project_id}/domain-verifications", dependencies=auth)
     def list_domain_verifications(
@@ -3037,39 +3103,70 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     (verification_id,),
                 )
             raise HTTPException(status_code=410, detail="Domain verification challenge expired. Create a new challenge.")
-        verification_url = row["origin"] + row["verification_path"]
-        try:
-            validate_public_url(verification_url)
-            import httpx
-            with httpx.stream(
-                "GET", verification_url,
-                headers={"Accept": "text/plain", "User-Agent": "RankBridgeAI/0.2"},
-                timeout=8.0,
-                follow_redirects=False,
-            ) as response:
-                content = bytearray()
-                if response.status_code == 200:
-                    for chunk in response.iter_bytes():
-                        content.extend(chunk)
-                        if len(content) > 512:
-                            break
-                response_status = response.status_code
-        except Exception as exc:
-            raise HTTPException(
-                status_code=502,
-                detail="Could not fetch the HTTPS verification file from the project host.",
-            ) from exc
-        if response_status != 200 or len(content) > 512:
-            raise HTTPException(
-                status_code=409,
-                detail="Verification file was not found or exceeded the 512-byte limit.",
+        if row["method"] == "dns_txt":
+            record_name = "_rankbridge-verification." + row["hostname"]
+            try:
+                import dns.resolver
+                answers = dns.resolver.resolve(record_name, "TXT", lifetime=5.0)
+                values = [
+                    b"".join(answer.strings).decode("utf-8", errors="replace").strip()
+                    for answer in answers
+                ]
+            except dns.resolver.NXDOMAIN:
+                values = []
+            except dns.resolver.NoAnswer:
+                values = []
+            except dns.exception.DNSException as exc:
+                raise HTTPException(
+                    status_code=502,
+                    detail="DNS lookup failed while checking the TXT verification record.",
+                ) from exc
+            matches = any(
+                hmac.compare_digest(
+                    hashlib.sha256(value.encode("utf-8")).hexdigest(),
+                    row["token_hash"],
+                )
+                for value in values
             )
-        actual_hash = hashlib.sha256(bytes(content).strip()).hexdigest()
-        if not hmac.compare_digest(actual_hash, row["token_hash"]):
-            raise HTTPException(
-                status_code=409,
-                detail="Verification file contents do not match the challenge token.",
-            )
+            if not matches:
+                raise HTTPException(
+                    status_code=409,
+                    detail="DNS TXT challenge was not found. Check the record name/value and allow time for propagation.",
+                )
+        else:
+            verification_url = row["origin"] + row["verification_path"]
+            try:
+                validate_public_url(verification_url)
+                import httpx
+                with httpx.stream(
+                    "GET", verification_url,
+                    headers={"Accept": "text/plain", "User-Agent": "RankBridgeAI/0.2"},
+                    timeout=8.0,
+                    follow_redirects=False,
+                ) as response:
+                    content = bytearray()
+                    if response.status_code == 200:
+                        for chunk in response.iter_bytes():
+                            content.extend(chunk)
+                            if len(content) > 512:
+                                break
+                    response_status = response.status_code
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=502,
+                    detail="Could not fetch the HTTPS verification file from the project host.",
+                ) from exc
+            if response_status != 200 or len(content) > 512:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Verification file was not found or exceeded the 512-byte limit.",
+                )
+            actual_hash = hashlib.sha256(bytes(content).strip()).hexdigest()
+            if not hmac.compare_digest(actual_hash, row["token_hash"]):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Verification file contents do not match the challenge token.",
+                )
         verified_at = now.isoformat()
         with _connect(db_path) as db:
             db.execute(
