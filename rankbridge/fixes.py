@@ -42,6 +42,28 @@ class FixPlan(BaseModel):
 
 # Only propose narrowly-scoped, human-reviewable changes. Never invent page copy.
 _RULES: dict[str, dict] = {
+    "CANONICAL_INVALID": {
+        "title": "Correct canonical URL format",
+        "change": "Set a valid absolute HTTP(S) canonical URL only after confirming the preferred URL.",
+        "risk": "high", "approval": True,
+        "notes": ["Canonical mistakes can affect indexing and signal consolidation."],
+    },
+    "CANONICAL_CROSS_HOST": {
+        "title": "Review cross-host canonical",
+        "change": "Verify that the cross-domain canonical is intentional and that both domains are controlled appropriately.",
+        "risk": "high", "approval": True,
+        "notes": ["Cross-domain canonicals can consolidate signals across hosts."],
+    },
+    "DUPLICATE_TITLE": {
+        "title": "Resolve duplicate page titles",
+        "change": "Create distinct, accurate titles for pages with genuinely different content or intent.",
+        "risk": "low", "approval": False,
+    },
+    "DUPLICATE_DESCRIPTION": {
+        "title": "Resolve duplicate meta descriptions",
+        "change": "Write page-specific factual descriptions for pages with different purposes.",
+        "risk": "low", "approval": False,
+    },
     "TITLE_MISSING": {
         "title": "Add a unique page title",
         "change": "Draft a concise, page-specific title based on the page's actual subject.",
