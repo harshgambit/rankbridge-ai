@@ -3913,18 +3913,18 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     }
                     last_id = event["id"]
                     yield (
-                        f"id: {last_id}\\nevent: progress\\ndata: "
-                        f"{json.dumps(payload, separators=(',', ':'))}\\n\\n"
+                        f"id: {last_id}\nevent: progress\ndata: "
+                        f"{json.dumps(payload, separators=(',', ':'))}\n\n"
                     )
                 public_status, _ = _audit_public_state(state["status"], state["error"])
                 if not events and public_status in {"completed", "failed", "cancelled"}:
                     break
                 now = time.monotonic()
                 if now - heartbeat_at >= 15:
-                    yield ": keep-alive\\n\\n"
+                    yield ": keep-alive\n\n"
                     heartbeat_at = now
                 await asyncio.sleep(1)
-            yield "event: stream_end\\ndata: {}\\n\\n"
+            yield "event: stream_end\ndata: {}\n\n"
 
         return StreamingResponse(
             event_stream(),
