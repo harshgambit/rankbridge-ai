@@ -2961,7 +2961,6 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         """Verify the HTTPS challenge file without following redirects."""
         require_scope(principal, "projects:write")
-        clause, params = project_filter(principal)
         with _connect(db_path) as db:
             row = db.execute(
                 """SELECT v.* FROM domain_verifications v
@@ -2978,6 +2977,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 "hostname": row["hostname"], "status": "verified",
                 "verified_at": row["verified_at"],
             }
+        if row["status"] != "pending":
+            raise HTTPException(status_code=410, detail="Domain verification challenge is no longer active.")
         now = datetime.now(timezone.utc)
         if datetime.fromisoformat(row["expires_at"]) <= now:
             with _connect(db_path) as db:
@@ -2990,23 +2991,30 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         try:
             validate_public_url(verification_url)
             import httpx
-            response = httpx.get(
-                verification_url,
+            with httpx.stream(
+                "GET", verification_url,
                 headers={"Accept": "text/plain", "User-Agent": "RankBridgeAI/0.2"},
                 timeout=8.0,
                 follow_redirects=False,
-            )
+            ) as response:
+                content = bytearray()
+                if response.status_code == 200:
+                    for chunk in response.iter_bytes():
+                        content.extend(chunk)
+                        if len(content) > 512:
+                            break
+                response_status = response.status_code
         except Exception as exc:
             raise HTTPException(
                 status_code=502,
                 detail="Could not fetch the HTTPS verification file from the project host.",
             ) from exc
-        if response.status_code != 200 or len(response.content) > 512:
+        if response_status != 200 or len(content) > 512:
             raise HTTPException(
                 status_code=409,
                 detail="Verification file was not found or exceeded the 512-byte limit.",
             )
-        actual_hash = hashlib.sha256(response.content.strip()).hexdigest()
+        actual_hash = hashlib.sha256(bytes(content).strip()).hexdigest()
         if not hmac.compare_digest(actual_hash, row["token_hash"]):
             raise HTTPException(
                 status_code=409,
