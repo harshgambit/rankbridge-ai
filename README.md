@@ -458,6 +458,14 @@ excerpt. Before writing, it re-reads the post and rejects stale drafts. After
 writing, it re-reads and verifies the result. If verification fails, automatic
 retries are blocked and the execution is marked for manual reconciliation.
 
+RankBridge serializes its own apply/rollback operations with a per-post database
+lock. Both apply and rollback require the exact-host staging allowlist. If an
+operation's result is uncertain, the lock blocks further writes until an
+operator has inspected the live post and explicitly resolves it through
+`POST /v1/integrations/wordpress/posts/{post_id}/resolve-lock` with a review
+comment. A crashed operation with an unresolved execution is also converted to
+a manual-reconciliation lock after its lease expires.
+
 A verified apply stores the before/after snapshot. A separately confirmed
 rollback restores the previous title/excerpt only if the post still matches
 RankBridge's applied version; newer editor changes cause rollback to be blocked.
