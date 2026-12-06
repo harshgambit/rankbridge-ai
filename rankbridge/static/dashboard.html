@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>RankBridge AI — Website Intelligence</title>
+  <link rel="stylesheet" href="/dashboard/assets/dashboard.css">
+  <script src="/dashboard/assets/dashboard.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/dashboard"><span class="brand-mark">R</span><span>RankBridge <b>AI</b></span></a>
+    <span class="top-note">SEO + answer-readiness intelligence</span>
+  </header>
+  <main class="shell">
+    <section class="hero">
+      <div class="eyebrow">WEBSITE INTELLIGENCE WORKSPACE</div>
+      <h1>Make your website <span>easier to discover.</span></h1>
+      <p>Run evidence-based technical SEO and answer-readiness audits. Track findings over time and keep every proposed change under human control.</p>
+    </section>
+    <section id="connect-panel" class="panel connect-panel">
+      <div><h2>Connect your local RankBridge API</h2><p>Your API key stays in this browser tab and is not saved to storage.</p></div>
+      <form id="connect-form" class="connect-form">
+        <label for="api-key">API key</label>
+        <input id="api-key" type="password" autocomplete="off" placeholder="Paste RANKBRIDGE_API_KEY" required>
+        <button type="submit">Connect workspace</button>
+      </form>
+      <p id="connect-message" class="message" role="status"></p>
+    </section>
+    <section id="workspace" hidden>
+      <div class="section-heading"><div><div class="eyebrow">WORKSPACE</div><h2>Your projects</h2></div><button id="refresh-projects" class="button-secondary">Refresh</button></div>
+      <section class="panel">
+        <h3>Add a website</h3>
+        <form id="project-form" class="project-form">
+          <label>Project name<input name="name" maxlength="120" placeholder="My website" required></label>
+          <label>Website URL<input name="base_url" type="url" placeholder="https://example.com" required></label>
+          <button type="submit">Add project</button>
+        </form>
+        <p id="project-message" class="message" role="status"></p>
+      </section>
+      <div id="projects" class="project-grid"></div>
+      <section id="results" class="panel results-panel" hidden>
+        <div class="section-heading"><div><div class="eyebrow">AUDIT DETAILS</div><h2 id="results-title">Audit report</h2></div><button id="close-results" class="button-secondary">Close</button></div>
+        <div id="results-content"></div>
+      </section>
+    </section>
+    <footer><span>RankBridge AI · Open-source website auditing</span><span>Heuristic scores are not ranking predictions.</span></footer>
+  </main>
+</body>
+</html>
