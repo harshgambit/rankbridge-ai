@@ -305,3 +305,12 @@ on-demand sync workflow for browser-session users. Connect Google, choose an
 owner-level property, select a date range and query/page dimension, then review
 saved snapshots in the dashboard. API-key-only sessions retain CSV import but
 do not display Google OAuth controls.
+
+
+Compare a selected date range with the immediately preceding equal-length
+period using `POST /v1/integrations/google-search-console/compare` with the
+same request fields as a sync. The comparison returns current/previous totals
+and query/page-level deltas for clicks, impressions, CTR (percentage points)
+and average position. A negative average-position delta indicates improvement.
+Each period is limited to 200 days; comparison is read-only and does not change
+the stored sync snapshots.
