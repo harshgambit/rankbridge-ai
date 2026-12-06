@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
 
+
 class Finding(BaseModel):
     code: str
     category: str
@@ -9,16 +10,19 @@ class Finding(BaseModel):
     recommendation: str
     url: str
 
+
 class PageResult(BaseModel):
     url: str
     status_code: int
     title: str = ""
     description: str = ""
+    response_headers: dict[str, str] = Field(default_factory=dict)
     headings: list[str] = Field(default_factory=list)
     internal_links: int = 0
     images_missing_alt: int = 0
     json_ld_blocks: int = 0
     findings: list[Finding] = Field(default_factory=list)
+
 
 class AuditReport(BaseModel):
     target: str
