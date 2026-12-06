@@ -442,3 +442,51 @@ def test_wordpress_apply_is_blocked_if_post_changed_after_draft(tmp_path, monkey
     )
     assert response.status_code == 409
     assert writes == []
+
+
+def test_wordpress_apply_requires_explicit_write_enabled_connection(tmp_path, monkeypatch):
+    client = setup_client(tmp_path, monkeypatch)
+    organization_id, session, cookies = identity(
+        client, "wp-readonly-apply-blocked", write_enabled=False,
+    )
+    add_audit(client, organization_id)
+    monkeypatch.setattr(
+        httpx, "stream",
+        lambda method, url, **kwargs: nullcontext(SimpleNamespace(
+            raise_for_status=lambda: None,
+            iter_bytes=lambda: [json.dumps({
+                "id": 7, "status": "publish", "link": "https://example.com/seo-basics/",
+                "title": {"rendered": "Original title"},
+                "excerpt": {"rendered": "Original excerpt"},
+                "content": {"rendered": "Content"},
+            }).encode("utf-8")],
+        )),
+    )
+    monkeypatch.setattr(
+        "rankbridge.wordpress_drafts.draft_wordpress_metadata",
+        lambda **kwargs: WordPressContentDraft(
+            proposed_title="New title", proposed_excerpt="New excerpt.",
+            rationale="Grounded recommendation.", based_on_finding_codes=["TITLE_MISSING"],
+            limitations=[], provider_model="mock",
+        ),
+    )
+    created = client.post(
+        "/v1/integrations/wordpress/drafts",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"post_id": 7, "audit_id": "wp-draft-audit"},
+    )
+    draft_id = created.json()["id"]
+    client.post(
+        f"/v1/integrations/wordpress/drafts/{draft_id}/decision",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"decision": "approved"},
+    )
+    response = client.post(
+        f"/v1/integrations/wordpress/drafts/{draft_id}/apply",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"confirm": True},
+    )
+    assert response.status_code == 403
