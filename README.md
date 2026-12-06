@@ -97,3 +97,23 @@ The SDK call is synchronous and read-only. It returns the same structured `Audit
 ### Structured data and answer-readiness signals
 
 The analyzer parses JSON-LD blocks, extracts declared `@type` values (including nodes in `@graph`), and flags parsed nodes that omit `@context` or `@type`. Non-Schema.org HTTP contexts are surfaced as a low-severity review signal, not treated as invalid JSON. These checks are deliberately conservative: RankBridge does not invent a schema type for a page or claim that structured data guarantees rich results or AI citations.
+
+## Self-hosted HTTP API (MVP)
+
+Install the API dependencies (included in the standard package), set a strong API key, then run:
+
+```powershell
+$env:RANKBRIDGE_API_KEY = "replace-with-a-random-secret-at-least-24-characters"
+$env:RANKBRIDGE_DATABASE_PATH = "D:\\rankbridge-data\\rankbridge.sqlite3"
+uvicorn rankbridge.api:app --host 127.0.0.1 --port 8000
+```
+
+The API provides:
+- `GET /health` — public health check
+- `POST /v1/projects` and `GET /v1/projects` — create/list projects
+- `POST /v1/projects/{project_id}/audits` — queue a bounded read-only audit
+- `GET /v1/audits/{audit_id}` — inspect job status and completed report
+
+Send `Authorization: Bearer $RANKBRIDGE_API_KEY` with every `/v1` request. The server refuses to start without a configured key of at least 24 characters. SQLite persists project and audit history.
+
+**Deployment limits:** this is a self-hosted single-operator MVP. Background jobs run in the API process and are not durable across a process crash; project records are not yet multi-tenant isolated. Do not expose it publicly until adding domain ownership verification, network egress controls, rate limits, durable workers, tenant authorization, HTTPS, secret rotation, backups, and an operational security review. Bind to localhost for local use.
