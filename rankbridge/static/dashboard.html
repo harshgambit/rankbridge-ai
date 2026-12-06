@@ -72,6 +72,26 @@
         </div>
         <p id="gsc-connect-message" class="message" role="status"></p>
       </section>
+      <section id="wordpress-panel" class="panel wordpress-panel">
+        <div class="section-heading"><div><div class="eyebrow">CMS CONNECTION</div><h2>WordPress · Read only</h2></div></div>
+        <p>Connect with a WordPress Application Password. RankBridge can read published posts and pages; it cannot edit or publish content.</p>
+        <form id="wordpress-connect-form" class="wordpress-connect-form">
+          <label>WordPress site URL<input id="wordpress-site-url" type="url" placeholder="https://example.com" required></label>
+          <label>WordPress username<input id="wordpress-username" autocomplete="username" required></label>
+          <label>Application Password<input id="wordpress-app-password" type="password" autocomplete="new-password" required></label>
+          <button type="submit">Connect WordPress</button>
+        </form>
+        <div id="wordpress-connected" hidden>
+          <p id="wordpress-account-status" class="muted"></p>
+          <div class="wordpress-content-controls">
+            <label for="wordpress-content-type">Content type<select id="wordpress-content-type"><option value="posts">Published posts</option><option value="pages">Published pages</option></select></label>
+            <button id="wordpress-load-content" class="button-secondary" type="button">Load content</button>
+          </div>
+          <div id="wordpress-content-list" class="wordpress-content-list"></div>
+          <button id="wordpress-disconnect-button" class="button-secondary" type="button">Disconnect WordPress</button>
+        </div>
+        <p id="wordpress-message" class="message" role="status"></p>
+      </section>
       <div id="projects" class="project-grid"></div>
       <section id="results" class="panel results-panel" hidden>
         <div class="section-heading"><div><div class="eyebrow">AUDIT DETAILS</div><h2 id="results-title">Audit report</h2></div><button id="close-results" class="button-secondary">Close</button></div>
