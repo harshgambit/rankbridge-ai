@@ -36,6 +36,7 @@ services:
       RANKBRIDGE_DATABASE_PATH: /data/rankbridge.sqlite3
       RANKBRIDGE_WORKER_POLL_SECONDS: 2
       RANKBRIDGE_WORKER_LEASE_SECONDS: 300
+      RANKBRIDGE_TENANT_MAX_CONCURRENT_AUDITS: 1
     volumes:
       - rankbridge-data:/data
     depends_on:
