@@ -73,14 +73,21 @@ def analyze_page(url, status, html, response_headers=None):
     if page.internal_links == 0:
         add("NO_INTERNAL_LINKS", "seo", "low", "No internal links", "No same-site links detected.", "Add relevant internal navigation where useful.")
 
-    robots = soup.find("meta", attrs={"name": lambda v: v and v.lower() in {"robots", "googlebot"}})
-    meta_robots = (robots.get("content") or "").lower() if robots else ""
-    header_robots = headers.get("x-robots-tag", "").lower()
-    if "noindex" in meta_robots:
-        add("META_NOINDEX", "indexability", "high", "Noindex directive", "Robots meta contains noindex.", "Verify that excluding this page from indexing is intentional.")
-    if "noindex" in header_robots:
+    robots_tags = soup.find_all("meta", attrs={"name": lambda v: v and v.lower() in {"robots", "googlebot"}})
+    page.meta_robots = [str(tag.get("content", "")).strip() for tag in robots_tags if tag.get("content")]
+    page.x_robots_tag = headers.get("x-robots-tag", "")
+    meta_tokens = {token.strip().lower() for value in page.meta_robots for token in value.replace(";", ",").split(",")}
+    header_tokens = {token.strip().lower() for token in page.x_robots_tag.split(",")}
+    meta_noindex = "noindex" in meta_tokens
+    header_noindex = "noindex" in header_tokens
+    page.noindex_detected = meta_noindex or header_noindex
+    if meta_noindex:
+        add("META_NOINDEX", "indexability", "high", "Noindex directive",
+            "Robots meta contains noindex in at least one robots/googlebot declaration.",
+            "Verify that excluding this page from indexing is intentional.")
+    if header_noindex:
         add("X_ROBOTS_NOINDEX", "indexability", "high", "X-Robots-Tag noindex directive",
-            "Response header X-Robots-Tag: " + headers.get("x-robots-tag", ""),
+            "Response header X-Robots-Tag: " + page.x_robots_tag,
             "Verify whether this URL should be excluded from indexing before changing the server or CDN header.")
 
     blocks = soup.find_all("script", attrs={"type": "application/ld+json"})
