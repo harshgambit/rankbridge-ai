@@ -91,7 +91,7 @@ remain required before public SaaS exposure.
 - [x] Tenant-scoped job cancellation for queued and running audits, including dashboard control and activity logging.
 - [x] Durable latest-state audit progress snapshots, tenant-scoped polling API and dashboard updates; last known counters survive expired-lease recovery.
 - [x] Configurable audit and tenant activity retention with bounded daily pruning; active jobs and audits tied to WordPress review history are protected.
-- [ ] Live progress event streaming.
+- [x] Live audit progress event streaming with tenant-scoped authenticated SSE and resumable event IDs.
 - Network-level egress restrictions to mitigate SSRF/DNS rebinding; no redirects,
   private/reserved IPs or cloud metadata access.
 - Observability, alerting, backups and disaster recovery.
