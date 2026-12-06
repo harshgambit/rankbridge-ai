@@ -1,26 +1,108 @@
 import ipaddress
 import socket
+import xml.etree.ElementTree as ET
 from collections import deque
 from urllib.parse import urljoin, urlparse, urldefrag
+
 import httpx
 from bs4 import BeautifulSoup
 from urllib.robotparser import RobotFileParser
 
-AGENT = "RankBridgeAI/0.1 (+https://github.com/harshgambit/rankbridge-ai)"
+AGENT = "RankBridgeAI/0.2 (+https://github.com/harshgambit/rankbridge-ai)"
+MAX_SITEMAP_BYTES = 2_000_000
+MAX_SITEMAP_URLS = 500
+
 
 def validate_public_url(url: str) -> str:
-    p = urlparse(url)
-    if p.scheme not in {"http", "https"} or not p.hostname or p.username or p.password:
-        raise ValueError("Only credential-free absolute HTTP(S) URLs are allowed.")
-    if p.hostname.lower() == "localhost":
+    """Reject malformed URLs and hosts that resolve to non-public addresses.
+
+    Note: application-level DNS checks are defense in depth. Production deployments
+    must also enforce network egress restrictions to mitigate DNS rebinding.
+    """
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("Only absolute HTTP(S) URLs are allowed.")
+    if parsed.username or parsed.password:
+        raise ValueError("URLs containing credentials are not allowed.")
+    host = parsed.hostname.rstrip(".")
+    if host.lower() == "localhost":
         raise ValueError("Local targets are blocked.")
     try:
-        ips = {x[4][0] for x in socket.getaddrinfo(p.hostname, p.port or (443 if p.scheme == "https" else 80))}
+        addresses = {item[4][0] for item in socket.getaddrinfo(
+            host, parsed.port or (443 if parsed.scheme == "https" else 80)
+        )}
     except socket.gaierror as exc:
         raise ValueError("Hostname could not be resolved.") from exc
-    if not ips or any(not ipaddress.ip_address(x.split("%")[0]).is_global for x in ips):
+    if not addresses or any(
+        not ipaddress.ip_address(address.split("%")[0]).is_global
+        for address in addresses
+    ):
         raise ValueError("Private, reserved and non-public IP targets are blocked.")
     return url
+
+
+def _read_limited(response: httpx.Response, limit: int) -> bytes:
+    chunks, size = [], 0
+    for chunk in response.iter_bytes():
+        size += len(chunk)
+        if size > limit:
+            raise ValueError("Response exceeds configured size limit.")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def discover_sitemap(base_url: str, timeout: float = 10.0) -> list[str]:
+    """Read sitemap locations from robots.txt and common sitemap.xml locations."""
+    base_url = validate_public_url(base_url)
+    parsed = urlparse(base_url)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    robots = RobotFileParser()
+    sitemap_locations = [origin + "/sitemap.xml"]
+    try:
+        response = httpx.get(origin + "/robots.txt", timeout=timeout,
+                             headers={"User-Agent": AGENT}, follow_redirects=False)
+        if response.status_code == 200 and len(response.content) <= 256_000:
+            lines = response.text.splitlines()
+            robots.parse(lines)
+            for line in lines:
+                if line.lower().startswith("sitemap:"):
+                    sitemap_locations.insert(0, line.split(":", 1)[1].strip())
+    except (httpx.HTTPError, ValueError):
+        pass
+
+    found: list[str] = []
+    visited: set[str] = set()
+    pending = deque(sitemap_locations)
+    while pending and len(found) < MAX_SITEMAP_URLS:
+        sitemap_url = pending.popleft()
+        if sitemap_url in visited:
+            continue
+        visited.add(sitemap_url)
+        try:
+            validate_public_url(sitemap_url)
+            with httpx.stream("GET", sitemap_url, timeout=timeout,
+                              headers={"User-Agent": AGENT}, follow_redirects=False) as response:
+                if response.status_code != 200:
+                    continue
+                payload = _read_limited(response, MAX_SITEMAP_BYTES)
+            root = ET.fromstring(payload)
+            is_index = root.tag.endswith("sitemapindex")
+            for node in root.iter():
+                if not node.tag.endswith("loc") or not node.text:
+                    continue
+                location = node.text.strip()
+                candidate = urlparse(location)
+                if candidate.scheme not in {"http", "https"} or candidate.netloc != parsed.netloc:
+                    continue
+                if is_index:
+                    if location not in visited and len(pending) < 20:
+                        pending.append(location)
+                elif len(found) < MAX_SITEMAP_URLS:
+                    found.append(location)
+        except (httpx.HTTPError, ValueError, ET.ParseError):
+            continue
+    return list(dict.fromkeys(found))
+
 
 class SiteCrawler:
     def __init__(self, max_pages=30, max_depth=2, timeout=10.0, max_bytes=2_000_000):
@@ -29,19 +111,32 @@ class SiteCrawler:
         self.timeout = timeout
         self.max_bytes = max_bytes
 
-    def crawl(self, start_url):
+    def crawl(self, start_url, seed_urls=None):
         start_url = validate_public_url(start_url)
         origin = urlparse(start_url)
         robots = RobotFileParser()
         robots_url = f"{origin.scheme}://{origin.netloc}/robots.txt"
         try:
-            rr = httpx.get(robots_url, timeout=self.timeout, headers={"User-Agent": AGENT}, follow_redirects=False)
+            rr = httpx.get(robots_url, timeout=self.timeout,
+                          headers={"User-Agent": AGENT}, follow_redirects=False)
             robots.parse(rr.text.splitlines() if rr.status_code == 200 else [])
         except httpx.HTTPError:
+            # If robots.txt cannot be retrieved, record the uncertainty and use
+            # the standard parser's permissive empty-rules behavior.
             robots.parse([])
+
         queue = deque([(start_url, 0)])
+        for seed in seed_urls or []:
+            try:
+                validate_public_url(seed)
+                if urlparse(seed).netloc == origin.netloc:
+                    queue.append((seed, 0))
+            except ValueError:
+                continue
+
         seen, pages, notes, skipped = set(), [], [], 0
-        with httpx.Client(timeout=self.timeout, follow_redirects=False, headers={"User-Agent": AGENT}) as client:
+        with httpx.Client(timeout=self.timeout, follow_redirects=False,
+                          headers={"User-Agent": AGENT}) as client:
             while queue and len(pages) < self.max_pages:
                 url, depth = queue.popleft()
                 url = urldefrag(url)[0]
@@ -54,27 +149,29 @@ class SiteCrawler:
                         skipped += 1
                         continue
                     with client.stream("GET", url) as response:
+                        if 300 <= response.status_code < 400:
+                            skipped += 1
+                            notes.append(f"Skipped redirect response for {url}; redirects are not followed.")
+                            continue
                         if response.status_code != 200:
                             pages.append({"url": url, "status": response.status_code, "html": ""})
                             continue
-                        if "text/html" not in response.headers.get("content-type", "").lower():
+                        content_type = response.headers.get("content-type", "").lower()
+                        if "text/html" not in content_type and "application/xhtml+xml" not in content_type:
                             skipped += 1
                             continue
-                        body, size = [], 0
-                        for chunk in response.iter_bytes():
-                            size += len(chunk)
-                            if size > self.max_bytes:
-                                raise ValueError("Response exceeds maximum size.")
-                            body.append(chunk)
-                        html = b"".join(body).decode("utf-8", errors="replace")
+                        payload = _read_limited(response, self.max_bytes)
+                    html = payload.decode("utf-8", errors="replace")
                     pages.append({"url": url, "status": 200, "html": html})
                     if depth < self.max_depth:
                         soup = BeautifulSoup(html, "html.parser")
-                        for a in soup.select("a[href]"):
-                            nxt = urldefrag(urljoin(url, a["href"]))[0]
-                            p = urlparse(nxt)
-                            if p.scheme in {"http", "https"} and p.netloc == origin.netloc and nxt not in seen:
-                                queue.append((nxt, depth + 1))
+                        for anchor in soup.select("a[href]"):
+                            candidate = urldefrag(urljoin(url, anchor["href"]))[0]
+                            parsed_candidate = urlparse(candidate)
+                            if (parsed_candidate.scheme in {"http", "https"}
+                                and parsed_candidate.netloc == origin.netloc
+                                and candidate not in seen):
+                                queue.append((candidate, depth + 1))
                 except (httpx.HTTPError, ValueError) as exc:
                     skipped += 1
                     notes.append(f"Skipped {url}: {exc}")
