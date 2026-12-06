@@ -196,10 +196,23 @@ def _finish_success(db_path: str, audit_id: str, worker_id: str, report_json: st
     try:
         db.execute("BEGIN IMMEDIATE")
         owner = db.execute(
-            "SELECT 1 FROM audit_queue WHERE audit_id = ? AND worker_id = ? AND status = 'running'",
+            "SELECT cancel_requested FROM audit_queue WHERE audit_id = ? AND worker_id = ? AND status = 'running'",
             (audit_id, worker_id),
         ).fetchone()
         if owner is None:
+            db.commit()
+            return
+        if owner["cancel_requested"]:
+            db.execute(
+                """UPDATE audit_queue SET status = 'failed', worker_id = NULL,
+                   lease_expires_at = NULL, updated_at = ?, last_error = 'Cancelled by user.'
+                   WHERE audit_id = ? AND worker_id = ?""",
+                (now, audit_id, worker_id),
+            )
+            db.execute(
+                "UPDATE audits SET status = 'cancelled', finished_at = ?, error = 'Cancelled by user.' WHERE id = ?",
+                (now, audit_id),
+            )
             db.commit()
             return
         db.execute(
