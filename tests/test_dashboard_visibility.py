@@ -41,3 +41,26 @@ def test_dashboard_exposes_partial_import_and_validation_feedback(tmp_path):
     assert 'file.name.slice(0, 116) + ".csv"' in script
     assert "Array.isArray(detail)" in script
     assert 'showMessage("#visibility-list-message"' in script
+
+
+def test_dashboard_includes_google_search_console_connect_and_sync_controls(tmp_path):
+    application = api.create_app(
+        api_key="dashboard-visibility-test-key-long-enough",
+        database_path=str(tmp_path / "dashboard-gsc.sqlite3"),
+    )
+    client = TestClient(application)
+    page = client.get("/dashboard")
+    assert 'id="gsc-panel"' in page.text
+    assert 'id="gsc-connect-button"' in page.text
+    assert 'id="gsc-property"' in page.text
+    assert 'id="gsc-start-date"' in page.text
+    assert 'id="gsc-end-date"' in page.text
+    assert 'id="gsc-sync-form"' in page.text
+    assert 'id="gsc-disconnect-button"' in page.text
+
+    script = client.get("/dashboard/assets/dashboard.js").text
+    assert '"/integrations/google-search-console/connect"' in script
+    assert '"/v1/integrations/google-search-console/properties"' in script
+    assert '"/v1/integrations/google-search-console/sync"' in script
+    assert '"/v1/integrations/google-search-console/syncs?limit=10"' in script
+    assert 'method: "DELETE"' in script
