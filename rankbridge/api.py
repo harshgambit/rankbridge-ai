@@ -1802,7 +1802,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             with httpx.stream(
                 "GET",
                 connection.site_url + "/wp-json/wp/v2/posts/" + str(payload.post_id),
-                params={"context": "view", "_fields": "id,link,status,title,excerpt,content"},
+                params={"context": "edit" if connection.write_enabled else "view",
+                        "_fields": "id,link,status,title,excerpt,content"},
                 auth=(connection.username, connection.application_password),
                 headers={"Accept": "application/json", "User-Agent": "RankBridgeAI/0.2"},
                 timeout=10.0,
@@ -1823,8 +1824,12 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             if (post_parts.scheme, post_parts.netloc) != (site_parts.scheme, site_parts.netloc):
                 raise HTTPException(status_code=403, detail="WordPress returned a post URL outside the connected site.")
             from bs4 import BeautifulSoup
-            title = BeautifulSoup(post.get("title", {}).get("rendered", ""), "html.parser").get_text(" ", strip=True)
-            excerpt = BeautifulSoup(post.get("excerpt", {}).get("rendered", ""), "html.parser").get_text(" ", strip=True)
+            title_field = post.get("title", {})
+            excerpt_field = post.get("excerpt", {})
+            title_raw = title_field.get("raw") or title_field.get("rendered", "")
+            excerpt_raw = excerpt_field.get("raw") or excerpt_field.get("rendered", "")
+            title = BeautifulSoup(title_raw, "html.parser").get_text(" ", strip=True)
+            excerpt = BeautifulSoup(excerpt_raw, "html.parser").get_text(" ", strip=True)
             content_text = BeautifulSoup(post.get("content", {}).get("rendered", ""), "html.parser").get_text(" ", strip=True)
             def normalized_path(value: str) -> str:
                 path = urlsplit(value).path.rstrip("/")
@@ -1869,7 +1874,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     decision, decision_comment, created_at, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?, ?)""",
                 (draft_id, principal.organization_id, connection.site_url, payload.post_id,
-                 post_link, payload.audit_id, title, excerpt, draft.proposed_title,
+                 post_link, payload.audit_id, title_raw, excerpt_raw, draft.proposed_title,
                  draft.proposed_excerpt, draft.rationale,
                  json.dumps(draft.based_on_finding_codes),
                  json.dumps(draft.limitations), draft.provider_model, created_at, created_at),
@@ -1908,11 +1913,13 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                    ORDER BY d.created_at DESC, d.id DESC LIMIT ? OFFSET ?""",
                 (principal.organization_id, limit, offset),
             ).fetchall()
+        from bs4 import BeautifulSoup
         return [
             {
                 "id": row["id"], "site_url": row["site_url"], "post_id": row["post_id"],
                 "post_link": row["post_link"], "audit_id": row["audit_id"],
-                "current_title": row["current_title"], "current_excerpt": row["current_excerpt"],
+                "current_title": BeautifulSoup(row["current_title"], "html.parser").get_text(" ", strip=True),
+                "current_excerpt": BeautifulSoup(row["current_excerpt"], "html.parser").get_text(" ", strip=True),
                 "proposed_title": row["proposed_title"], "proposed_excerpt": row["proposed_excerpt"],
                 "rationale": row["rationale"],
                 "based_on_finding_codes": json.loads(row["based_on_codes_json"]),
@@ -2000,13 +2007,12 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         )
         response.raise_for_status()
         post = response.json()
-        def plain(field):
+        def raw_value(field):
             value = post.get(field, {})
             if not isinstance(value, dict):
                 return ""
-            raw = value.get("raw") or value.get("rendered") or ""
-            return BeautifulSoup(raw, "html.parser").get_text(" ", strip=True)
-        return post, plain("title"), plain("excerpt")
+            return value.get("raw") or value.get("rendered") or ""
+        return post, raw_value("title"), raw_value("excerpt")
 
     def _update_wordpress_post(connection, post_id: int, title: str, excerpt: str):
         import httpx
