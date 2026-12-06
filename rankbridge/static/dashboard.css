@@ -82,3 +82,18 @@
   background: #e8f5ed;
   color: #17663b;
 }
+
+
+.wordpress-lock-resolution {
+  display: grid;
+  gap: 0.65rem;
+  margin-top: 0.75rem;
+  padding: 0.9rem;
+  border: 1px solid var(--line, #d9e1e8);
+  border-radius: 10px;
+}
+.wordpress-lock-comment {
+  width: 100%;
+  min-height: 4rem;
+  resize: vertical;
+}
