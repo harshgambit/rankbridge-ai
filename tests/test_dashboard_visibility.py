@@ -142,3 +142,18 @@ def test_dashboard_includes_read_only_wordpress_connection():
     assert '"/v1/integrations/wordpress/content?content_type="' in script
     assert '"/v1/integrations/wordpress"' in script
     assert "read-only requests" in script
+
+
+def test_dashboard_exposes_wordpress_ai_draft_and_decision_workflow():
+    application = api.create_app(
+        api_key="dashboard-visibility-test-key-long-enough",
+        database_path=":memory:",
+    )
+    client = TestClient(application)
+    page = client.get("/dashboard")
+    assert 'id="wordpress-drafts"' in page.text
+    script = client.get("/dashboard/assets/dashboard.js").text
+    assert '"/v1/integrations/wordpress/drafts"' in script
+    assert '"/decision"' in script
+    assert "Draft SEO metadata with AI" in script
+    assert "No WordPress content was changed." in script

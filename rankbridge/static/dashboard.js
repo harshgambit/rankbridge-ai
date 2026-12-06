@@ -2,6 +2,7 @@
   "use strict";
   let apiKey = "";
   let csrfToken = "";
+  let currentAuditId = "";
   const $ = (selector) => document.querySelector(selector);
   const connectPanel = $("#connect-panel");
   const workspace = $("#workspace");
@@ -104,6 +105,7 @@
           ? "This WordPress account has write capabilities; RankBridge still uses read-only requests."
           : "Read-only account capabilities detected.");
       await loadWordPressContent();
+      await loadWordPressDrafts();
     } catch (error) {
       $("#wordpress-connected").hidden = true;
       $("#wordpress-connect-form").hidden = false;
@@ -133,6 +135,12 @@
           node("p", "muted", item.slug || ""),
           node("p", "", item.excerpt || "No excerpt.")
         );
+        if (currentAuditId) {
+          const draftButton = node("button", "button-secondary", "Draft SEO metadata with AI");
+          draftButton.type = "button";
+          draftButton.addEventListener("click", () => createWordPressDraft(item.id, draftButton));
+          card.append(draftButton);
+        }
         root.append(card);
       });
       showMessage("#wordpress-message",
@@ -140,6 +148,90 @@
         result.total + " total on the WordPress site.");
     } catch (error) {
       showMessage("#wordpress-message", error.message, true);
+    }
+  }
+
+  function renderWordPressDrafts(drafts) {
+    const root = $("#wordpress-drafts");
+    root.replaceChildren();
+    if (!drafts.length) {
+      root.append(node("p", "empty-state", "No WordPress content drafts yet."));
+      return;
+    }
+    drafts.forEach((draft) => {
+      const card = node("article", "wordpress-draft-card");
+      const heading = node("div", "wordpress-draft-heading");
+      heading.append(
+        node("strong", "", "Post #" + draft.post_id + " · " + draft.decision.toUpperCase()),
+        node("span", "muted", new Date(draft.created_at).toLocaleString())
+      );
+      card.append(heading,
+        node("p", "muted", "Current title: " + (draft.current_title || "(empty)")),
+        node("p", "wordpress-draft-proposed", "Proposed title: " + draft.proposed_title),
+        node("p", "muted", "Current excerpt: " + (draft.current_excerpt || "(empty)")),
+        node("p", "wordpress-draft-proposed", "Proposed excerpt: " + draft.proposed_excerpt),
+        node("p", "", draft.rationale),
+        node("p", "muted", "Evidence: " + (draft.based_on_finding_codes || []).join(", ")),
+        node("p", "muted", "Status: " + draft.execution_status + " · Provider: " + draft.provider_model));
+      (draft.limitations || []).forEach((limitation) => {
+        card.append(node("p", "muted", limitation));
+      });
+      const actions = node("div", "fix-decision-actions");
+      ["approved", "rejected"].forEach((decision) => {
+        const button = node("button", "button-secondary",
+          decision === "approved" ? "Approve draft for future publishing" : "Reject draft");
+        button.type = "button";
+        button.disabled = draft.decision === decision;
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          try {
+            await request("/v1/integrations/wordpress/drafts/" +
+              encodeURIComponent(draft.id) + "/decision", {
+                method: "POST",
+                body: JSON.stringify({decision, comment: ""})
+              });
+            await loadWordPressDrafts();
+            showMessage("#wordpress-message",
+              "Draft decision saved. No WordPress content was changed.");
+          } catch (error) {
+            showMessage("#wordpress-message", error.message, true);
+            button.disabled = false;
+          }
+        });
+        actions.append(button);
+      });
+      card.append(actions);
+      root.append(card);
+    });
+  }
+
+  async function loadWordPressDrafts() {
+    try {
+      const drafts = await request("/v1/integrations/wordpress/drafts?limit=20");
+      renderWordPressDrafts(drafts);
+    } catch (error) {
+      showMessage("#wordpress-message", error.message, true);
+    }
+  }
+
+  async function createWordPressDraft(postId, button) {
+    if (!currentAuditId) {
+      showMessage("#wordpress-message", "Open a completed audit report first.", true);
+      return;
+    }
+    button.disabled = true;
+    try {
+      await request("/v1/integrations/wordpress/drafts", {
+        method: "POST",
+        body: JSON.stringify({post_id: postId, audit_id: currentAuditId})
+      });
+      await loadWordPressDrafts();
+      showMessage("#wordpress-message",
+        "AI draft created for review. It has not been published to WordPress.");
+    } catch (error) {
+      showMessage("#wordpress-message", error.message, true);
+    } finally {
+      button.disabled = false;
     }
   }
 
@@ -363,6 +455,10 @@
   }
 
   function displayReport(report, title, auditId) {
+    currentAuditId = auditId || "";
+    if (currentAuditId && csrfToken && !$("#wordpress-connected").hidden) {
+      loadWordPressContent();
+    }
     results.hidden = false;
     $("#results-title").textContent = title + " — audit report";
     resultsContent.replaceChildren();

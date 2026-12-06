@@ -121,6 +121,21 @@ class GSCAnalyticsCompare(GSCAnalyticsSync):
         return self
 
 
+class WordPressDraftRequest(BaseModel):
+    post_id: int = Field(ge=1)
+    audit_id: str = Field(min_length=1, max_length=128)
+
+
+class WordPressDraftDecision(BaseModel):
+    decision: Literal["approved", "rejected", "pending"]
+    comment: str = Field(default="", max_length=500)
+
+    @field_validator("comment")
+    @classmethod
+    def normalize_comment(cls, value: str) -> str:
+        return value.strip()
+
+
 class WordPressConnect(BaseModel):
     site_url: str = Field(min_length=10, max_length=2048)
     username: str = Field(min_length=1, max_length=120)
@@ -207,6 +222,33 @@ def _initialize_database(db_path: str) -> None:
         initialize_browser_auth_schema(db)
         initialize_gsc_schema(db)
         initialize_wordpress_schema(db)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS wordpress_drafts (
+                id TEXT PRIMARY KEY,
+                organization_id TEXT NOT NULL,
+                site_url TEXT NOT NULL,
+                post_id INTEGER NOT NULL,
+                post_link TEXT NOT NULL,
+                audit_id TEXT NOT NULL,
+                current_title TEXT NOT NULL,
+                current_excerpt TEXT NOT NULL,
+                proposed_title TEXT NOT NULL,
+                proposed_excerpt TEXT NOT NULL,
+                rationale TEXT NOT NULL,
+                based_on_codes_json TEXT NOT NULL,
+                limitations_json TEXT NOT NULL,
+                provider_model TEXT NOT NULL,
+                decision TEXT NOT NULL DEFAULT 'pending'
+                    CHECK(decision IN ('pending', 'approved', 'rejected')),
+                decision_comment TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_wordpress_drafts_org_created
+            ON wordpress_drafts(organization_id, created_at DESC)
+        """)
         db.execute("""
             CREATE TABLE IF NOT EXISTS gsc_syncs (
                 id TEXT PRIMARY KEY,
@@ -1670,6 +1712,197 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         return {
             "disconnected": removed,
             "provider_revocation": "manual_required" if removed else "not_connected",
+        }
+
+    @app.post("/v1/integrations/wordpress/drafts", status_code=201, dependencies=auth)
+    def create_wordpress_draft(
+        payload: WordPressDraftRequest,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        encryption_key = wordpress_encryption_key()
+        from .wordpress import get_wordpress_connection
+        with _connect(db_path) as db:
+            connection = get_wordpress_connection(
+                db, organization_id=principal.organization_id,
+                encryption_key=encryption_key,
+            )
+        if connection is None:
+            raise HTTPException(status_code=404, detail="WordPress is not connected.")
+        audit_sql = (
+            "SELECT a.id, a.report_json FROM audits a "
+            "JOIN projects p ON p.id = a.project_id WHERE a.id = ?"
+        )
+        audit_params: tuple = (payload.audit_id,)
+        if not principal.operator:
+            audit_sql += " AND p.organization_id = ?"
+            audit_params += (principal.organization_id,)
+        with _connect(db_path) as db:
+            audit_row = db.execute(audit_sql, audit_params).fetchone()
+        if audit_row is None:
+            raise HTTPException(status_code=404, detail="Audit not found.")
+        if not audit_row["report_json"]:
+            raise HTTPException(status_code=409, detail="Audit must be completed before drafting content.")
+        report = AuditReport.model_validate_json(audit_row["report_json"])
+        from urllib.parse import urlsplit
+        site_parts = urlsplit(connection.site_url)
+        target_parts = urlsplit(report.target)
+        if (site_parts.scheme, site_parts.netloc) != (target_parts.scheme, target_parts.netloc):
+            raise HTTPException(status_code=403, detail="The selected audit does not belong to the connected WordPress site.")
+        try:
+            validate_public_url(connection.site_url)
+            import httpx
+            import json as json_module
+            with httpx.stream(
+                "GET",
+                connection.site_url + "/wp-json/wp/v2/posts/" + str(payload.post_id),
+                params={"context": "view", "_fields": "id,link,status,title,excerpt,content"},
+                auth=(connection.username, connection.application_password),
+                headers={"Accept": "application/json", "User-Agent": "RankBridgeAI/0.2"},
+                timeout=10.0,
+                follow_redirects=False,
+            ) as response:
+                response.raise_for_status()
+                chunks, total_bytes = [], 0
+                for chunk in response.iter_bytes():
+                    total_bytes += len(chunk)
+                    if total_bytes > 2_000_000:
+                        raise HTTPException(status_code=413, detail="WordPress post content exceeds the 2 MB draft limit.")
+                    chunks.append(chunk)
+            post = json_module.loads(b"".join(chunks))
+            if post.get("status") != "publish":
+                raise HTTPException(status_code=422, detail="Only published WordPress posts can be drafted.")
+            post_link = post.get("link", "")
+            post_parts = urlsplit(post_link)
+            if (post_parts.scheme, post_parts.netloc) != (site_parts.scheme, site_parts.netloc):
+                raise HTTPException(status_code=403, detail="WordPress returned a post URL outside the connected site.")
+            from bs4 import BeautifulSoup
+            title = BeautifulSoup(post.get("title", {}).get("rendered", ""), "html.parser").get_text(" ", strip=True)
+            excerpt = BeautifulSoup(post.get("excerpt", {}).get("rendered", ""), "html.parser").get_text(" ", strip=True)
+            content_text = BeautifulSoup(post.get("content", {}).get("rendered", ""), "html.parser").get_text(" ", strip=True)
+            def normalized_path(value: str) -> str:
+                path = urlsplit(value).path.rstrip("/")
+                return path or "/"
+            findings = [
+                {
+                    "code": finding.code,
+                    "severity": finding.severity,
+                    "title": finding.title,
+                    "detail": finding.detail,
+                }
+                for finding in report.findings
+                if normalized_path(finding.url) == normalized_path(post_link)
+            ]
+            if not findings:
+                raise HTTPException(
+                    status_code=422,
+                    detail="The selected audit contains no findings for this WordPress post URL.",
+                )
+            from .wordpress_drafts import draft_wordpress_metadata
+            draft = draft_wordpress_metadata(
+                title=title, excerpt=excerpt, content=content_text, findings=findings,
+            )
+        except HTTPException:
+            raise
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except Exception as exc:
+            import httpx
+            if isinstance(exc, httpx.HTTPError):
+                raise HTTPException(status_code=502, detail="WordPress or AI provider request failed.") from exc
+            if isinstance(exc, ValueError):
+                raise HTTPException(status_code=502, detail="AI provider returned an invalid WordPress draft.") from exc
+            raise
+        draft_id, created_at = str(uuid.uuid4()), _now()
+        with _connect(db_path) as db:
+            db.execute(
+                """INSERT INTO wordpress_drafts
+                   (id, organization_id, site_url, post_id, post_link, audit_id,
+                    current_title, current_excerpt, proposed_title, proposed_excerpt,
+                    rationale, based_on_codes_json, limitations_json, provider_model,
+                    decision, decision_comment, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?, ?)""",
+                (draft_id, principal.organization_id, connection.site_url, payload.post_id,
+                 post_link, payload.audit_id, title, excerpt, draft.proposed_title,
+                 draft.proposed_excerpt, draft.rationale,
+                 json.dumps(draft.based_on_finding_codes),
+                 json.dumps(draft.limitations), draft.provider_model, created_at, created_at),
+            )
+            record_tenant_event(
+                db, principal, action="integration.wordpress.content_draft.created",
+                resource_type="wordpress_draft", resource_id=draft_id,
+                metadata={"post_id": payload.post_id, "audit_id": payload.audit_id},
+            )
+        return {
+            "id": draft_id, "post_id": payload.post_id, "post_link": post_link,
+            "audit_id": payload.audit_id, "current_title": title,
+            "current_excerpt": excerpt, "proposed_title": draft.proposed_title,
+            "proposed_excerpt": draft.proposed_excerpt, "rationale": draft.rationale,
+            "based_on_finding_codes": draft.based_on_finding_codes,
+            "limitations": draft.limitations, "provider_model": draft.provider_model,
+            "decision": "pending", "execution_status": "not_implemented",
+            "created_at": created_at,
+        }
+
+    @app.get("/v1/integrations/wordpress/drafts", dependencies=auth)
+    def list_wordpress_drafts(
+        limit: int = 20, offset: int = 0,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:read")
+        if limit < 1 or limit > 100 or offset < 0:
+            raise HTTPException(status_code=422, detail="limit must be 1-100 and offset must be non-negative.")
+        with _connect(db_path) as db:
+            rows = db.execute(
+                """SELECT * FROM wordpress_drafts WHERE organization_id = ?
+                   ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?""",
+                (principal.organization_id, limit, offset),
+            ).fetchall()
+        return [
+            {
+                "id": row["id"], "site_url": row["site_url"], "post_id": row["post_id"],
+                "post_link": row["post_link"], "audit_id": row["audit_id"],
+                "current_title": row["current_title"], "current_excerpt": row["current_excerpt"],
+                "proposed_title": row["proposed_title"], "proposed_excerpt": row["proposed_excerpt"],
+                "rationale": row["rationale"],
+                "based_on_finding_codes": json.loads(row["based_on_codes_json"]),
+                "limitations": json.loads(row["limitations_json"]),
+                "provider_model": row["provider_model"], "decision": row["decision"],
+                "decision_comment": row["decision_comment"], "created_at": row["created_at"],
+                "execution_status": "not_implemented",
+            }
+            for row in rows
+        ]
+
+    @app.post("/v1/integrations/wordpress/drafts/{draft_id}/decision", dependencies=auth)
+    def decide_wordpress_draft(
+        draft_id: str,
+        payload: WordPressDraftDecision,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        updated_at = _now()
+        with _connect(db_path) as db:
+            cursor = db.execute(
+                """UPDATE wordpress_drafts
+                   SET decision = ?, decision_comment = ?, updated_at = ?
+                   WHERE id = ? AND organization_id = ?""",
+                (payload.decision, payload.comment, updated_at, draft_id, principal.organization_id),
+            )
+            if cursor.rowcount != 1:
+                raise HTTPException(status_code=404, detail="WordPress draft not found.")
+            record_tenant_event(
+                db, principal, action="integration.wordpress.content_draft.decision_updated",
+                resource_type="wordpress_draft", resource_id=draft_id,
+                metadata={"decision": payload.decision},
+            )
+        return {
+            "id": draft_id, "decision": payload.decision,
+            "comment": payload.comment, "updated_at": updated_at,
+            "execution_status": "not_implemented",
         }
 
     def oidc_settings():
