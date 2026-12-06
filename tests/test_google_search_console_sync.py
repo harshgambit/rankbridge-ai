@@ -448,3 +448,36 @@ def test_gsc_disconnect_pauses_schedules(tmp_path, monkeypatch):
         ).fetchone()
     assert row["enabled"] == 0
     assert row["last_error"] == "Google Search Console disconnected."
+
+
+
+def test_gsc_schedule_limit_is_tenant_scoped_and_updates_existing_schedule(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_TENANT_MAX_GSC_SCHEDULES", "1")
+    client = configured_client(tmp_path, monkeypatch)
+    _, session, cookies = create_connected_session(client, subject="schedule-limit")
+    first = client.post(
+        "/v1/integrations/google-search-console/schedules",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"site_url": "https://example.com/", "dimension": "query"},
+    )
+    assert first.status_code == 201
+    updated = client.post(
+        "/v1/integrations/google-search-console/schedules",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={
+            "site_url": "https://example.com/", "dimension": "query",
+            "frequency_hours": 48,
+        },
+    )
+    assert updated.status_code == 201
+    assert updated.json()["id"] == first.json()["id"]
+    assert updated.json()["frequency_hours"] == 48
+    limited = client.post(
+        "/v1/integrations/google-search-console/schedules",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"site_url": "https://another.example/", "dimension": "page"},
+    )
+    assert limited.status_code == 429
