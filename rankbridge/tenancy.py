@@ -196,8 +196,15 @@ def authenticate_tenant_api_key(
         return None
     if not hmac.compare_digest(row["secret_hash"], _digest(secret)):
         return None
-    if row["expires_at"] and row["expires_at"] <= _now():
-        return None
+    if row["expires_at"]:
+        try:
+            expiry = datetime.fromisoformat(row["expires_at"])
+            if expiry.tzinfo is None:
+                return None
+            if expiry <= datetime.now(timezone.utc):
+                return None
+        except ValueError:
+            return None
     try:
         scopes = frozenset(json.loads(row["scopes_json"]))
     except (TypeError, json.JSONDecodeError):
