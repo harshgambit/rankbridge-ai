@@ -501,3 +501,51 @@ def test_gsc_schedule_limit_is_tenant_scoped_and_updates_existing_schedule(tmp_p
         headers={"X-CSRF-Token": session.csrf_token},
     )
     assert resume_over_limit.status_code == 429
+
+
+
+def test_scheduled_gsc_sync_revalidates_owner_access_and_retries_safely(tmp_path, monkeypatch):
+    client = configured_client(tmp_path, monkeypatch)
+    _, session, cookies = create_connected_session(client, subject="scheduled-non-owner")
+    created = client.post(
+        "/v1/integrations/google-search-console/schedules",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"site_url": "https://example.com/"},
+    )
+    assert created.status_code == 201
+    schedule_id = created.json()["id"]
+
+    monkeypatch.setattr(
+        httpx, "post",
+        lambda url, **kwargs: SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"access_token": "scheduled-access-token"},
+        ),
+    )
+    monkeypatch.setattr(
+        httpx, "get",
+        lambda url, **kwargs: SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"siteEntry": [
+                {"siteUrl": "https://example.com/", "permissionLevel": "siteFullUser"}
+            ]},
+        ),
+    )
+    from rankbridge.gsc_scheduler import process_due_gsc_schedules
+    now = datetime.now(timezone.utc) + timedelta(minutes=1)
+    assert process_due_gsc_schedules(
+        client.app.state.database_path, worker_id="non-owner-worker", now=now,
+    ) == 1
+    with api._connect(client.app.state.database_path) as db:
+        sync_count = db.execute("SELECT COUNT(*) FROM gsc_syncs").fetchone()[0]
+        schedule = db.execute(
+            "SELECT last_error, worker_id, next_run_at FROM gsc_sync_schedules WHERE id = ?",
+            (schedule_id,),
+        ).fetchone()
+    assert sync_count == 0
+    assert schedule["last_error"] == (
+        "Scheduled Search Console sync failed; check property access and integration settings."
+    )
+    assert schedule["worker_id"] is None
+    assert datetime.fromisoformat(schedule["next_run_at"]) > now
