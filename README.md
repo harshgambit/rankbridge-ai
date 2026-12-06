@@ -318,3 +318,10 @@ and query/page-level deltas for clicks, impressions, CTR (percentage points)
 and average position. A negative average-position delta indicates improvement.
 Each period is limited to 200 days; comparison is read-only and does not change
 the stored sync snapshots.
+
+
+Period comparisons also return `review_signals`: conservative, threshold-based
+prompts for large impressions/clicks declines, CTR deterioration, worsening
+average position, disappeared dimensions and newly visible dimensions. Decline
+signals require minimum prior volume (100 impressions or 10 clicks). They are
+not proof of cause, and they are not ranking predictions.

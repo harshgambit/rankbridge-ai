@@ -1007,6 +1007,65 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 "average_position_delta": now_position - old_position,
             })
         changes.sort(key=lambda row: (-abs(row["impressions_delta"]), row[payload.dimension]))
+        review_signals = []
+        for key in set(current_by_key) | set(previous_by_key):
+            now_row = current_by_key.get(key, {})
+            old_row = previous_by_key.get(key, {})
+            now_clicks = now_row.get("clicks", 0.0)
+            old_clicks = old_row.get("clicks", 0.0)
+            now_impressions = now_row.get("impressions", 0.0)
+            old_impressions = old_row.get("impressions", 0.0)
+            now_ctr = now_row.get("ctr", 0.0)
+            old_ctr = old_row.get("ctr", 0.0)
+            now_position = now_row.get("average_position", 0.0)
+            old_position = old_row.get("average_position", 0.0)
+            if old_impressions >= 100:
+                if now_impressions == 0:
+                    review_signals.append({
+                        payload.dimension: key, "type": "dimension_disappeared",
+                        "severity": "high",
+                        "message": "This query/page had at least 100 impressions previously and is absent in the current period.",
+                    })
+                elif now_impressions <= old_impressions * 0.7:
+                    drop = (old_impressions - now_impressions) / old_impressions * 100
+                    review_signals.append({
+                        payload.dimension: key, "type": "impressions_decline",
+                        "severity": "high" if drop >= 50 else "medium",
+                        "change_percent": -drop,
+                        "message": f"Impressions declined by {drop:.1f}% against the previous period.",
+                    })
+                if (now_impressions > 0 and old_ctr - now_ctr >= 0.01):
+                    review_signals.append({
+                        payload.dimension: key, "type": "ctr_decline",
+                        "severity": "medium",
+                        "change_percentage_points": (now_ctr - old_ctr) * 100,
+                        "message": "CTR declined by at least 1 percentage point.",
+                    })
+                if (now_impressions > 0 and now_position - old_position >= 3):
+                    review_signals.append({
+                        payload.dimension: key, "type": "average_position_worsened",
+                        "severity": "medium",
+                        "position_delta": now_position - old_position,
+                        "message": "Average position worsened by at least 3 positions.",
+                    })
+            if old_clicks >= 10 and now_clicks <= old_clicks * 0.7:
+                drop = (old_clicks - now_clicks) / old_clicks * 100
+                review_signals.append({
+                    payload.dimension: key, "type": "clicks_decline",
+                    "severity": "high" if drop >= 50 else "medium",
+                    "change_percent": -drop,
+                    "message": f"Clicks declined by {drop:.1f}% against the previous period.",
+                })
+            if old_impressions == 0 and now_impressions >= 100:
+                review_signals.append({
+                    payload.dimension: key, "type": "new_visibility",
+                    "severity": "info",
+                    "message": "This query/page reached at least 100 impressions in the current period.",
+                })
+        severity_order = {"high": 0, "medium": 1, "info": 2}
+        review_signals.sort(key=lambda signal: (
+            severity_order.get(signal["severity"], 3), signal[payload.dimension], signal["type"]
+        ))
         comparison = {
             "site_url": payload.site_url,
             "dimension": payload.dimension,
@@ -1022,6 +1081,9 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             },
             "changes": changes[:50],
             "change_rows_returned": len(changes[:50]),
+            "review_signals": review_signals[:100],
+            "review_signals_total": len(review_signals),
+            "review_signal_note": "These are threshold-based review prompts, not proof of a cause or a ranking prediction. Low-volume dimensions are excluded from decline signals.",
             "change_rows_total": len(changes),
             "position_note": "A negative average_position_delta means the average position improved; lower positions are better.",
         }

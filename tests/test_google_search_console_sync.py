@@ -252,3 +252,59 @@ def test_gsc_comparison_limits_period_length(tmp_path, monkeypatch):
         },
     )
     assert response.status_code == 422
+
+
+def test_gsc_period_comparison_emits_conservative_review_signals(tmp_path, monkeypatch):
+    client = configured_client(tmp_path, monkeypatch)
+    _, session, cookies = create_connected_session(client, subject="review-signals")
+    def fake_post(url, **kwargs):
+        if url == "https://oauth2.googleapis.com/token":
+            return SimpleNamespace(
+                raise_for_status=lambda: None,
+                json=lambda: {"access_token": "review-access"},
+            )
+        if kwargs["json"]["startDate"] == "2026-11-01":
+            rows = [
+                {"keys": ["declining-query"], "clicks": 40, "impressions": 600, "position": 6.0},
+                {"keys": ["new-query"], "clicks": 4, "impressions": 120, "position": 8.0},
+            ]
+        else:
+            rows = [
+                {"keys": ["declining-query"], "clicks": 100, "impressions": 1000, "position": 2.0},
+                {"keys": ["disappeared-query"], "clicks": 15, "impressions": 200, "position": 5.0},
+            ]
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"rows": rows})
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(
+        httpx, "get",
+        lambda url, **kwargs: SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"siteEntry": [
+                {"siteUrl": "https://example.com/", "permissionLevel": "siteOwner"}
+            ]},
+        ),
+    )
+    response = client.post(
+        "/v1/integrations/google-search-console/compare",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={
+            "site_url": "https://example.com/",
+            "start_date": "2026-11-01",
+            "end_date": "2026-11-30",
+            "dimension": "query",
+            "row_limit": 100,
+        },
+    )
+    assert response.status_code == 200
+    comparison = response.json()
+    signals = comparison["review_signals"]
+    signal_types = {(signal["query"], signal["type"]) for signal in signals}
+    assert ("declining-query", "impressions_decline") in signal_types
+    assert ("declining-query", "clicks_decline") in signal_types
+    assert ("declining-query", "ctr_decline") in signal_types
+    assert ("declining-query", "average_position_worsened") in signal_types
+    assert ("disappeared-query", "dimension_disappeared") in signal_types
+    assert ("new-query", "new_visibility") in signal_types
+    assert "not proof of a cause" in comparison["review_signal_note"]
