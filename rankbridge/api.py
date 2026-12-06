@@ -222,7 +222,35 @@ def _initialize_database(db_path: str) -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_audits_project_created
                 ON audits(project_id, created_at DESC);
+            CREATE TABLE IF NOT EXISTS audit_queue (
+                audit_id TEXT PRIMARY KEY REFERENCES audits(id) ON DELETE CASCADE,
+                max_pages INTEGER NOT NULL,
+                max_depth INTEGER NOT NULL,
+                timeout REAL NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('queued', 'running', 'completed', 'failed')),
+                attempt_count INTEGER NOT NULL DEFAULT 0,
+                worker_id TEXT,
+                lease_expires_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                last_error TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_audit_queue_status_created
+                ON audit_queue(status, created_at ASC);
         """)
+        db.execute(
+            """INSERT OR IGNORE INTO audit_queue
+               (audit_id, max_pages, max_depth, timeout, status, attempt_count,
+                created_at, updated_at)
+               SELECT id, 30, 2, 10.0, 'queued', 0, created_at, created_at
+               FROM audits WHERE status IN ('queued', 'running')"""
+        )
+        db.execute(
+            """UPDATE audits SET status = 'queued', finished_at = NULL
+               WHERE status = 'running' AND id IN (
+                 SELECT audit_id FROM audit_queue WHERE status = 'queued'
+               )"""
+        )
         initialize_tenant_schema(db)
         initialize_browser_auth_schema(db)
         initialize_gsc_schema(db)
@@ -332,25 +360,6 @@ def _initialize_database(db_path: str) -> None:
             CREATE INDEX IF NOT EXISTS idx_visibility_org_created
             ON visibility_imports(organization_id, created_at DESC)
         """)
-
-
-def _run_audit_job(db_path: str, audit_id: str, target: str, options: AuditOptions) -> None:
-    with _connect(db_path) as db:
-        db.execute("UPDATE audits SET status = 'running' WHERE id = ?", (audit_id,))
-    try:
-        report = audit_site(target, options)
-        serialized = report.model_dump_json()
-        with _connect(db_path) as db:
-            db.execute(
-                "UPDATE audits SET status = 'completed', finished_at = ?, report_json = ?, error = NULL WHERE id = ?",
-                (_now(), serialized, audit_id),
-            )
-    except Exception:
-        with _connect(db_path) as db:
-            db.execute(
-                "UPDATE audits SET status = 'failed', finished_at = ?, error = ? WHERE id = ?",
-                (_now(), "Audit failed. Check server logs for details.", audit_id),
-            )
 
 
 def create_app(*, api_key: str | None = None, database_path: str | None = None) -> FastAPI:
@@ -579,14 +588,20 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 "INSERT INTO audits (id, project_id, status, created_at) VALUES (?, ?, 'queued', ?)",
                 (audit_id, project_id, created_at),
             )
+            db.execute(
+                """INSERT INTO audit_queue
+                   (audit_id, max_pages, max_depth, timeout, status, attempt_count,
+                    created_at, updated_at)
+                   VALUES (?, ?, ?, ?, 'queued', 0, ?, ?)""",
+                (audit_id, payload.max_pages, payload.max_depth, payload.timeout,
+                 created_at, created_at),
+            )
             record_tenant_event(
                 db, principal, action="audit.queued", resource_type="audit",
                 resource_id=audit_id, metadata={"project_id": project_id},
             )
-        options = AuditOptions(
-            max_pages=payload.max_pages, max_depth=payload.max_depth, timeout=payload.timeout,
-        )
-        background.add_task(_run_audit_job, db_path, audit_id, project["base_url"], options)
+        from .worker import process_next_job
+        background.add_task(process_next_job, db_path, audit_function=audit_site)
         return AuditRead(id=audit_id, project_id=project_id, status="queued", created_at=created_at)
 
     @app.post("/v1/visibility/import", status_code=201, dependencies=auth)
