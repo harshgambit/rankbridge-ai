@@ -54,10 +54,11 @@ def test_queued_audit_can_be_cancelled_and_is_not_claimed(tmp_path):
     with api._connect(client.app.state.database_path) as db:
         audit = db.execute("SELECT status, error FROM audits WHERE id = ?", ("queued-audit",)).fetchone()
         queue = db.execute("SELECT status, cancel_requested FROM audit_queue WHERE audit_id = ?", ("queued-audit",)).fetchone()
-    assert audit["status"] == "cancelled"
+    assert audit["status"] == "failed"
     assert "Cancelled" in audit["error"]
     assert queue["status"] == "failed"
     assert queue["cancel_requested"] == 1
+    assert client.get("/v1/audits/queued-audit", headers=headers).json()["status"] == "cancelled"
     assert process_next_job(client.app.state.database_path, worker_id="after-cancel") is False
 
 
@@ -83,9 +84,10 @@ def test_running_audit_cancellation_is_honoured_when_worker_finishes(tmp_path):
     with api._connect(client.app.state.database_path) as db:
         audit = db.execute("SELECT status FROM audits WHERE id = ?", ("running-audit",)).fetchone()
         queue = db.execute("SELECT status, cancel_requested FROM audit_queue WHERE audit_id = ?", ("running-audit",)).fetchone()
-    assert audit["status"] == "cancelled"
+    assert audit["status"] == "failed"
     assert queue["status"] == "failed"
     assert queue["cancel_requested"] == 1
+    assert client.get("/v1/audits/running-audit", headers=headers).json()["status"] == "cancelled"
 
 
 def test_cancellation_is_tenant_scoped_and_completed_audits_cannot_be_cancelled(tmp_path):
@@ -137,8 +139,9 @@ def test_running_cancel_is_preserved_if_audit_function_raises(tmp_path):
     )
     with api._connect(client.app.state.database_path) as db:
         audit = db.execute("SELECT status, error FROM audits WHERE id = ?", ("failure-audit",)).fetchone()
-    assert audit["status"] == "cancelled"
+    assert audit["status"] == "failed"
     assert "private crawler" not in audit["error"]
+    assert client.get("/v1/audits/failure-audit", headers=headers).json()["status"] == "cancelled"
 
 
 def test_cancelled_running_job_is_not_recovered_after_worker_lease_expires(tmp_path):
@@ -162,6 +165,6 @@ def test_cancelled_running_job_is_not_recovered_after_worker_lease_expires(tmp_p
     with api._connect(client.app.state.database_path) as db:
         audit = db.execute("SELECT status FROM audits WHERE id = ?", ("expired-audit",)).fetchone()
         queue = db.execute("SELECT status, cancel_requested FROM audit_queue WHERE audit_id = ?", ("expired-audit",)).fetchone()
-    assert audit["status"] == "cancelled"
+    assert audit["status"] == "failed"
     assert queue["status"] == "failed"
     assert queue["cancel_requested"] == 1
