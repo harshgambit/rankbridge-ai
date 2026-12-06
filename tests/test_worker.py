@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 from rankbridge import api
 from rankbridge.models import AuditReport
-from rankbridge.worker import _finish_success, claim_next_job, process_next_job
+from rankbridge.worker import _finish_success, _persist_progress, claim_next_job, process_next_job
 
 
 API_KEY = "durable-worker-test-api-key-with-24-chars"
@@ -241,3 +241,48 @@ def test_database_migrates_existing_audit_queue_with_cancellation_column(tmp_pat
         queue = db.execute("SELECT cancel_requested FROM audit_queue WHERE audit_id = 'a'").fetchone()
     assert "cancel_requested" in columns
     assert queue["cancel_requested"] == 0
+
+
+
+def test_worker_persists_progress_snapshot_for_retrieval_after_restart(tmp_path):
+    path = make_database(tmp_path)
+    job = claim_next_job(path, worker_id="progress-worker", lease_seconds=30)
+    _persist_progress(
+        path, job["audit_id"], "progress-worker",
+        {
+            "stage": "crawling",
+            "pages_crawled": 7,
+            "pages_skipped": 2,
+            "pages_discovered": 18,
+        },
+    )
+    # Read through a fresh connection, simulating an API process after a worker restart.
+    with api._connect(path) as db:
+        progress = db.execute(
+            "SELECT stage, pages_crawled, pages_skipped, pages_discovered "
+            "FROM audit_progress WHERE audit_id = ?",
+            (job["audit_id"],),
+        ).fetchone()
+    assert dict(progress) == {
+        "stage": "crawling",
+        "pages_crawled": 7,
+        "pages_skipped": 2,
+        "pages_discovered": 18,
+    }
+
+
+def test_worker_cannot_write_progress_after_losing_job_lease(tmp_path):
+    path = make_database(tmp_path)
+    job = claim_next_job(path, worker_id="worker-owner", lease_seconds=30)
+    _persist_progress(
+        path, job["audit_id"], "different-worker",
+        {"stage": "crawling", "pages_crawled": 99, "pages_skipped": 0,
+         "pages_discovered": 99},
+    )
+    with api._connect(path) as db:
+        progress = db.execute(
+            "SELECT stage, pages_crawled FROM audit_progress WHERE audit_id = ?",
+            (job["audit_id"],),
+        ).fetchone()
+    assert progress["stage"] == "starting"
+    assert progress["pages_crawled"] == 0
