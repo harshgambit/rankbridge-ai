@@ -83,3 +83,16 @@ def test_dashboard_exposes_search_console_period_comparison():
     assert "renderGscComparison(comparison)" in script
     assert "average_position_delta" in script
     assert "ctr_delta_percentage_points" in script
+
+
+def test_dashboard_renders_search_console_review_signals():
+    application = api.create_app(
+        api_key="dashboard-visibility-test-key-long-enough",
+        database_path=":memory:",
+    )
+    client = TestClient(application)
+    script = client.get("/dashboard/assets/dashboard.js").text
+    assert 'comparison.review_signals || []' in script
+    assert '"Review signals"' in script
+    assert "gsc-signal-severity" in script
+    assert "comparison.review_signal_note" in script
