@@ -288,7 +288,7 @@ def _initialize_database(db_path: str) -> None:
                 """CREATE INDEX IF NOT EXISTS idx_domain_verifications_project
                    ON domain_verifications(project_id, created_at DESC)"""
             )
-                queue_columns = {row["name"] for row in db.execute("PRAGMA table_info(audit_queue)")}
+        queue_columns = {row["name"] for row in db.execute("PRAGMA table_info(audit_queue)")}
         if "cancel_requested" not in queue_columns:
             db.execute("ALTER TABLE audit_queue ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0")
         db.execute(
