@@ -124,7 +124,7 @@ class SiteCrawler:
                     robots.parse(robots_payload.decode("utf-8", errors="replace").splitlines())
                 else:
                     robots.parse([])
-        except httpx.HTTPError:
+        except (httpx.HTTPError, ValueError):
             # If robots.txt cannot be retrieved, record the uncertainty and use
             # the standard parser's permissive empty-rules behavior.
             robots.parse([])
