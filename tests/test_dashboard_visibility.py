@@ -66,3 +66,20 @@ def test_dashboard_includes_google_search_console_connect_and_sync_controls(tmp_
     assert '$("#gsc-panel").hidden = true' in script
     assert 'select.value = ownerProperties[0].site_url' in script
     assert 'method: "DELETE"' in script
+
+
+def test_dashboard_exposes_search_console_period_comparison():
+    application = api.create_app(
+        api_key="dashboard-visibility-test-key-long-enough",
+        database_path=":memory:",
+    )
+    client = TestClient(application)
+    page = client.get("/dashboard")
+    assert 'id="gsc-compare-button"' in page.text
+    assert 'id="gsc-comparison"' in page.text
+
+    script = client.get("/dashboard/assets/dashboard.js").text
+    assert '"/v1/integrations/google-search-console/compare"' in script
+    assert "renderGscComparison(comparison)" in script
+    assert "average_position_delta" in script
+    assert "ctr_delta_percentage_points" in script
