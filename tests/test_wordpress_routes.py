@@ -119,22 +119,18 @@ def test_wordpress_connect_list_content_and_disconnect(tmp_path, monkeypatch):
     }
 
 
-def test_wordpress_connect_requires_browser_session(client=None, tmp_path=None, monkeypatch=None):
-    # This test creates its own isolated client to ensure an operator API key is insufficient.
-    import tempfile
-    from pathlib import Path
-    with tempfile.TemporaryDirectory() as directory:
-        client = make_client(Path(directory), monkeypatch)
-        response = client.post(
-            "/v1/integrations/wordpress/connect",
-            headers={"Authorization": f"Bearer {API_KEY}"},
-            json={
-                "site_url": "https://example.com",
-                "username": "reviewer",
-                "application_password": "generatedapplicationpassword",
-            },
-        )
-        assert response.status_code == 403
+def test_wordpress_connect_requires_browser_session(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    response = client.post(
+        "/v1/integrations/wordpress/connect",
+        headers={"Authorization": f"Bearer {API_KEY}"},
+        json={
+            "site_url": "https://example.com",
+            "username": "reviewer",
+            "application_password": "generatedapplicationpassword",
+        },
+    )
+    assert response.status_code == 403
 
 
 def test_wordpress_rejects_non_https_and_missing_encryption_key(tmp_path, monkeypatch):
@@ -153,7 +149,7 @@ def test_wordpress_rejects_non_https_and_missing_encryption_key(tmp_path, monkey
     assert invalid.status_code == 422
 
     monkeypatch.delenv("RANKBRIDGE_TOKEN_ENCRYPTION_KEY", raising=False)
-    unavailable = client.get("/v1/integrations/wordpress", cookies=cookies)
+    unavailable = client.get("/v1/integrations/wordpress/content", cookies=cookies)
     assert unavailable.status_code == 503
 
 
