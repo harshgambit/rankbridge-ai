@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, status
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .audit import AuditOptions, audit_site
@@ -116,6 +118,12 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         description="Self-hosted API for read-only SEO and answer-readiness audits.",
     )
     app.state.database_path = db_path
+    static_dir = Path(__file__).parent / "static"
+    app.mount("/dashboard/assets", StaticFiles(directory=static_dir), name="dashboard-assets")
+
+    @app.get("/dashboard", include_in_schema=False)
+    def dashboard():
+        return FileResponse(static_dir / "dashboard.html")
 
     @app.on_event("startup")
     def require_api_key_on_startup():
