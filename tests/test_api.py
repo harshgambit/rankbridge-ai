@@ -127,3 +127,13 @@ def test_audit_queue_has_a_global_safety_cap(client):
         headers=headers(), json={},
     )
     assert response.status_code == 429
+
+
+def test_dashboard_and_static_assets_are_served(client):
+    page = client.get("/dashboard")
+    assert page.status_code == 200
+    assert "RankBridge AI" in page.text
+    script = client.get("/dashboard/assets/dashboard.js")
+    assert script.status_code == 200
+    assert "localStorage" not in script.text
+    assert "sessionStorage" not in script.text
