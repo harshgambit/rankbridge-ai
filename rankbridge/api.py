@@ -190,6 +190,14 @@ class AuditRead(BaseModel):
     error: str | None = None
 
 
+def _audit_public_state(status: str, error: str | None) -> tuple[str, str | None]:
+    if status == "failed" and error == "Cancelled by user.":
+        return "cancelled", None
+    if status == "running" and error == "Cancellation requested.":
+        return "cancelling", None
+    return status, error
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -552,10 +560,11 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             ).fetchall()
         return [
             AuditRead(
-                id=row["id"], project_id=row["project_id"], status=row["status"],
+                id=row["id"], project_id=row["project_id"],
+                status=_audit_public_state(row["status"], row["error"])[0],
                 created_at=row["created_at"], finished_at=row["finished_at"],
                 report=json.loads(row["report_json"]) if row["report_json"] else None,
-                error=row["error"],
+                error=_audit_public_state(row["status"], row["error"])[1],
             )
             for row in rows
         ]
@@ -1397,7 +1406,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         require_scope(principal, "audits:write")
         sql = (
-            "SELECT a.id, a.status, p.organization_id, q.status AS queue_status "
+            "SELECT a.id, a.status, a.error, p.organization_id, q.status AS queue_status "
             "FROM audits a JOIN projects p ON p.id = a.project_id "
             "LEFT JOIN audit_queue q ON q.audit_id = a.id WHERE a.id = ?"
         )
@@ -1409,9 +1418,9 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             row = db.execute(sql, params).fetchone()
             if row is None:
                 raise HTTPException(status_code=404, detail="Audit not found.")
-            if row["status"] == "cancelled":
+            if row["status"] == "failed" and row["error"] == "Cancelled by user.":
                 return {"audit_id": audit_id, "status": "cancelled"}
-            if row["status"] == "cancelling":
+            if row["status"] == "running" and row["error"] == "Cancellation requested.":
                 return {"audit_id": audit_id, "status": "cancelling"}
             if row["status"] not in ("queued", "running") or row["queue_status"] is None:
                 raise HTTPException(status_code=409, detail="Only queued or running audits can be cancelled.")
@@ -1424,7 +1433,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     (now, audit_id),
                 )
                 db.execute(
-                    "UPDATE audits SET status = 'cancelled', finished_at = ?, error = 'Cancelled by user.' WHERE id = ?",
+                    "UPDATE audits SET status = 'failed', finished_at = ?, error = 'Cancelled by user.' WHERE id = ?",
                     (now, audit_id),
                 )
                 action, status = "audit.cancelled", "cancelled"
@@ -1434,7 +1443,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     (now, audit_id),
                 )
                 db.execute(
-                    "UPDATE audits SET status = 'cancelling', error = 'Cancellation requested.' WHERE id = ?",
+                    "UPDATE audits SET error = 'Cancellation requested.' WHERE id = ?",
                     (audit_id,),
                 )
                 action, status = "audit.cancellation_requested", "cancelling"
@@ -1459,11 +1468,12 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             row = db.execute(sql, params).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="Audit not found.")
+        display_status, display_error = _audit_public_state(row["status"], row["error"])
         return AuditRead(
-            id=row["id"], project_id=row["project_id"], status=row["status"],
+            id=row["id"], project_id=row["project_id"], status=display_status,
             created_at=row["created_at"], finished_at=row["finished_at"],
             report=json.loads(row["report_json"]) if row["report_json"] else None,
-            error=row["error"],
+            error=display_error,
         )
 
 
