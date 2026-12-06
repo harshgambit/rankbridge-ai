@@ -63,8 +63,10 @@
             <label for="gsc-end-date">End date<input id="gsc-end-date" type="date" required></label>
             <label for="gsc-dimension">Break down by<select id="gsc-dimension"><option value="query">Search query</option><option value="page">Page</option></select></label>
             <button id="gsc-sync-button" type="submit">Sync Search Console data</button>
+            <button id="gsc-compare-button" class="button-secondary" type="button">Compare previous period</button>
           </form>
           <p id="gsc-message" class="message" role="status"></p>
+          <div id="gsc-comparison" class="gsc-comparison" hidden></div>
           <div id="gsc-sync-history" class="visibility-imports"></div>
           <button id="gsc-disconnect-button" class="button-secondary" type="button">Disconnect Google</button>
         </div>
