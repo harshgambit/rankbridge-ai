@@ -110,3 +110,16 @@ def test_dashboard_exposes_opt_in_ai_analysis_controls():
     assert "Analyze this audit with AI" in script
     assert "up to 80 audit findings" in script
     assert "renderAIAnalysis(created.analysis)" in script
+
+
+def test_dashboard_includes_human_approval_remediation_workflow():
+    application = api.create_app(
+        api_key="dashboard-visibility-test-key-long-enough",
+        database_path=":memory:",
+    )
+    client = TestClient(application)
+    script = client.get("/dashboard/assets/dashboard.js").text
+    assert '"/fix-plan"' in script
+    assert '"/fix-decisions"' in script
+    assert "Approve for future implementation" in script
+    assert "No website changes were made." in script
