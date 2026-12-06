@@ -40,3 +40,13 @@ def test_unknown_findings_are_manual_review_and_duplicates_are_collapsed():
 def test_indexability_change_requires_approval():
     plan = build_fix_plan(report(finding("META_NOINDEX")))
     assert plan.proposals[0].requires_approval is True
+
+
+def test_canonical_conflict_fixes_require_approval():
+    plan = build_fix_plan(report(
+        finding("CANONICAL_MULTIPLE"),
+        finding("SITEMAP_CANONICAL_MISMATCH"),
+    ))
+    assert len(plan.proposals) == 2
+    assert all(item.requires_approval for item in plan.proposals)
+    assert all(item.risk == "high" for item in plan.proposals)
