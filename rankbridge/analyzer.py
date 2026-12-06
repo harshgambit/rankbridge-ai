@@ -5,8 +5,9 @@ from bs4 import BeautifulSoup
 from .models import Finding, PageResult, AuditReport
 
 
-def analyze_page(url, status, html):
-    page = PageResult(url=url, status_code=status)
+def analyze_page(url, status, html, response_headers=None):
+    headers = {str(k).lower(): str(v) for k, v in (response_headers or {}).items()}
+    page = PageResult(url=url, status_code=status, response_headers=headers)
     found = []
 
     def add(code, category, severity, title, detail, recommendation):
@@ -59,8 +60,14 @@ def analyze_page(url, status, html):
         add("NO_INTERNAL_LINKS", "seo", "low", "No internal links", "No same-site links detected.", "Add relevant internal navigation where useful.")
 
     robots = soup.find("meta", attrs={"name": lambda v: v and v.lower() in {"robots", "googlebot"}})
-    if robots and "noindex" in (robots.get("content") or "").lower():
+    meta_robots = (robots.get("content") or "").lower() if robots else ""
+    header_robots = headers.get("x-robots-tag", "").lower()
+    if "noindex" in meta_robots:
         add("META_NOINDEX", "indexability", "high", "Noindex directive", "Robots meta contains noindex.", "Verify that excluding this page from indexing is intentional.")
+    if "noindex" in header_robots:
+        add("X_ROBOTS_NOINDEX", "indexability", "high", "X-Robots-Tag noindex directive",
+            "Response header X-Robots-Tag: " + headers.get("x-robots-tag", ""),
+            "Verify whether this URL should be excluded from indexing before changing the server or CDN header.")
 
     blocks = soup.find_all("script", attrs={"type": "application/ld+json"})
     page.json_ld_blocks = 0
@@ -110,7 +117,7 @@ def _add_duplicate_findings(pages):
 
 
 def build_report(target, crawled, skipped, notes):
-    pages = [analyze_page(p["url"], p["status"], p["html"]) for p in crawled]
+    pages = [analyze_page(p["url"], p["status"], p["html"], p.get("headers", {})) for p in crawled]
     _add_duplicate_findings(pages)
     return AuditReport(target=target, pages_crawled=len(pages), pages_skipped=skipped,
                        findings=[f for p in pages for f in p.findings], pages=pages, notes=notes)
