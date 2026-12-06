@@ -197,10 +197,11 @@ class SiteCrawler:
                 except (httpx.HTTPError, ValueError) as exc:
                     skipped += 1
                     notes.append(f"Skipped {url}: {exc}")
-                self._emit_progress(
-                    "crawling", len(pages), skipped,
-                    min(self.max_pages, len(seen) + len(queue)),
-                )
+                finally:
+                    self._emit_progress(
+                        "crawling", len(pages), skipped,
+                        min(self.max_pages, len(seen) + len(queue)),
+                    )
         if robots_status != "loaded":
             notes.append(f"robots.txt rules were {robots_status}; crawler used permissive empty rules. Verify access policy manually.")
         return pages, skipped, notes
