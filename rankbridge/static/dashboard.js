@@ -505,6 +505,13 @@
   }
 
   async function pollAudit(id, project) {
+    const stageLabels = {
+      starting: "Starting worker",
+      discovering_sitemap: "Discovering sitemap",
+      crawling: "Crawling pages",
+      analyzing: "Analyzing audit findings",
+      completed: "Audit complete"
+    };
     for (let attempt = 0; attempt < 180; attempt += 1) {
       const job = await request("/v1/audits/" + encodeURIComponent(id));
       if (job.status === "completed") {
@@ -512,7 +519,17 @@
         showMessage("#project-message", "Audit completed for " + project.name + ".");
         return;
       }
-      if (job.status === "failed") throw new Error(job.error || "Audit failed.");
+      if (job.status === "failed" || job.status === "cancelled") {
+        throw new Error(job.error || (job.status === "cancelled" ? "Audit cancelled." : "Audit failed."));
+      }
+      const progress = await request("/v1/audits/" + encodeURIComponent(id) + "/progress");
+      const stage = stageLabels[progress.stage] || progress.stage || "Processing";
+      const discovered = progress.pages_discovered == null
+        ? "discovered count not yet known"
+        : progress.pages_discovered + " known";
+      showMessage("#project-message",
+        stage + " · " + progress.pages_crawled + " crawled · " +
+        progress.pages_skipped + " skipped · " + discovered);
       await new Promise((resolve) => setTimeout(resolve, 1500));
     }
     showMessage("#project-message", "Audit is still running. Open history to check its status.");
