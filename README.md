@@ -421,3 +421,23 @@ shows current/proposed text, rationale, evidence codes and limitations.
 Drafts can be approved or rejected, but approval only records a human decision.
 No WordPress content is updated or published. The AI provider key remains
 server-side. Review the provider's data handling before sending private content.
+
+
+## Restricted WordPress writes and rollback
+
+The WordPress connect form is read-only by default. An operator can explicitly
+opt into restricted write mode only with a custom role that has
+`edit_posts` and `edit_published_posts`, but does not have delete, page-edit,
+upload or site-administration capabilities. Administrator accounts are
+rejected.
+
+A draft must first be approved, then a user must separately confirm the
+per-action **Apply** operation. RankBridge updates only the post title and
+excerpt. Before writing, it re-reads the post and rejects stale drafts. After
+writing, it re-reads and verifies the result. If verification fails, automatic
+retries are blocked and the execution is marked for manual reconciliation.
+
+A verified apply stores the before/after snapshot. A separately confirmed
+rollback restores the previous title/excerpt only if the post still matches
+RankBridge's applied version; newer editor changes cause rollback to be blocked.
+Content/body, status, metadata plugins and page records are not modified.
