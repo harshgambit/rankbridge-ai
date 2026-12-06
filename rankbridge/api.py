@@ -4885,6 +4885,23 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         if limit < 1 or limit > 100 or offset < 0:
             raise HTTPException(status_code=422, detail="limit must be 1-100 and offset must be non-negative.")
         with _connect(db_path) as db:
+            now = _now()
+            db.execute(
+                """UPDATE wordpress_post_locks AS l
+                   SET status = 'needs_reconciliation', lease_expires_at = NULL,
+                       reason = 'A previous WordPress write ended before reconciliation.',
+                       updated_at = ?
+                   WHERE l.organization_id = ? AND l.status = 'active'
+                     AND l.lease_expires_at < ?
+                     AND EXISTS (
+                       SELECT 1 FROM wordpress_draft_executions e
+                       JOIN wordpress_drafts d ON d.id = e.draft_id
+                       WHERE e.organization_id = l.organization_id
+                         AND d.site_url = l.site_url AND e.post_id = l.post_id
+                         AND e.status IN ('applying', 'rolling_back', 'needs_reconciliation')
+                     )""",
+                (now, principal.organization_id, now),
+            )
             rows = db.execute(
                 """SELECT d.*, COALESCE(e.status, 'not_implemented') AS execution_status,
                           l.status AS post_lock_status, l.reason AS post_lock_reason
