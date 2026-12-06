@@ -19,6 +19,7 @@ class PageResult(BaseModel):
     response_headers: dict[str, str] = Field(default_factory=dict)
     headings: list[str] = Field(default_factory=list)
     internal_links: int = 0
+    internal_link_urls: list[str] = Field(default_factory=list)
     images_missing_alt: int = 0
     json_ld_blocks: int = 0
     findings: list[Finding] = Field(default_factory=list)
