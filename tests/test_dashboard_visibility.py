@@ -141,7 +141,7 @@ def test_dashboard_includes_read_only_wordpress_connection():
     assert '"/v1/integrations/wordpress/connect"' in script
     assert '"/v1/integrations/wordpress/content?content_type="' in script
     assert '"/v1/integrations/wordpress"' in script
-    assert "read-only requests" in script
+    assert "Read-only mode: no WordPress content writes are enabled." in script
 
 
 def test_dashboard_exposes_wordpress_ai_draft_and_decision_workflow():
