@@ -57,13 +57,13 @@
     const decoder = new TextDecoder();
     let buffer = "";
     const consumeBlocks = () => {
-      const blocks = buffer.split(/\\r?\\n\\r?\\n/);
+      const blocks = buffer.split(/\r?\n\r?\n/);
       buffer = blocks.pop() || "";
       blocks.forEach((block) => {
-        const data = block.split(/\\r?\\n/)
+        const data = block.split(/\r?\n/)
           .filter((line) => line.startsWith("data:"))
           .map((line) => line.slice(5).trim())
-          .join("\\n");
+          .join("\n");
         if (data && data !== "{}") {
           try { onProgress(JSON.parse(data)); } catch (_) { /* Ignore malformed frames. */ }
         }
