@@ -75,3 +75,21 @@ pytest
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Python SDK
+
+Use RankBridge directly from Python without invoking the CLI:
+
+```python
+from rankbridge import AuditOptions, audit_site
+
+report = audit_site(
+    "https://example.com",
+    options=AuditOptions(max_pages=50, max_depth=2),
+)
+print(f"Audit score: {report.score}/100")
+for finding in report.findings:
+    print(f"[{finding.severity}] {finding.title}: {finding.url}")
+```
+
+The SDK call is synchronous and read-only. It returns the same structured `AuditReport` model used by the CLI. Options enforce bounded crawl limits. Any hosted service wrapping the SDK must add authentication, quotas, tenant isolation, and network-level egress filtering; application DNS validation alone is not sufficient SSRF protection.
