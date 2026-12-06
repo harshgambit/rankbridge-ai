@@ -221,6 +221,20 @@ def _is_cancel_requested(db_path: str, audit_id: str, worker_id: str) -> bool:
         db.close()
 
 
+def _set_progress_stage(db: sqlite3.Connection, audit_id: str, stage: str, now: str) -> None:
+    db.execute(
+        "UPDATE audit_progress SET stage = ?, updated_at = ? WHERE audit_id = ?",
+        (stage, now, audit_id),
+    )
+    db.execute(
+        """INSERT INTO audit_progress_events
+           (audit_id, stage, pages_crawled, pages_skipped, pages_discovered, created_at)
+           SELECT audit_id, stage, pages_crawled, pages_skipped, pages_discovered, ?
+           FROM audit_progress WHERE audit_id = ?""",
+        (now, audit_id),
+    )
+
+
 def _finish_cancelled(db_path: str, audit_id: str, worker_id: str) -> None:
     now = _now()
     db = _connect(db_path)
@@ -243,6 +257,7 @@ def _finish_cancelled(db_path: str, audit_id: str, worker_id: str) -> None:
             "UPDATE audits SET status = 'failed', finished_at = ?, error = 'Cancelled by user.' WHERE id = ?",
             (now, audit_id),
         )
+        _set_progress_stage(db, audit_id, "cancelled", now)
         db.commit()
     except Exception:
         db.rollback()
@@ -274,6 +289,7 @@ def _finish_success(db_path: str, audit_id: str, worker_id: str, report_json: st
                 "UPDATE audits SET status = 'failed', finished_at = ?, error = 'Cancelled by user.' WHERE id = ?",
                 (now, audit_id),
             )
+            _set_progress_stage(db, audit_id, "cancelled", now)
             db.commit()
             return
         db.execute(
@@ -281,11 +297,7 @@ def _finish_success(db_path: str, audit_id: str, worker_id: str, report_json: st
                report_json = ?, error = NULL WHERE id = ?""",
             (now, report_json, audit_id),
         )
-        db.execute(
-            """UPDATE audit_progress SET stage = 'completed', updated_at = ?
-               WHERE audit_id = ?""",
-            (now, audit_id),
-        )
+        _set_progress_stage(db, audit_id, "completed", now)
         db.execute(
             """UPDATE audit_queue SET status = 'completed', worker_id = NULL,
                lease_expires_at = NULL, updated_at = ?, last_error = NULL
@@ -343,6 +355,7 @@ def _finish_failure(
                WHERE id = ?""",
             (audit_status, None if retry else now, message, audit_id),
         )
+        _set_progress_stage(db, audit_id, "retrying" if retry else "failed", now)
         db.commit()
     except Exception:
         db.rollback()
