@@ -1753,16 +1753,24 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         try:
             validate_public_url(connection.site_url)
             import httpx
-            response = httpx.get(
+            import json as json_module
+            with httpx.stream(
+                "GET",
                 connection.site_url + "/wp-json/wp/v2/posts/" + str(payload.post_id),
                 params={"context": "view", "_fields": "id,link,status,title,excerpt,content"},
                 auth=(connection.username, connection.application_password),
                 headers={"Accept": "application/json", "User-Agent": "RankBridgeAI/0.2"},
                 timeout=10.0,
                 follow_redirects=False,
-            )
-            response.raise_for_status()
-            post = response.json()
+            ) as response:
+                response.raise_for_status()
+                chunks, total_bytes = [], 0
+                for chunk in response.iter_bytes():
+                    total_bytes += len(chunk)
+                    if total_bytes > 2_000_000:
+                        raise HTTPException(status_code=413, detail="WordPress post content exceeds the 2 MB draft limit.")
+                    chunks.append(chunk)
+            post = json_module.loads(b"".join(chunks))
             if post.get("status") != "publish":
                 raise HTTPException(status_code=422, detail="Only published WordPress posts can be drafted.")
             post_link = post.get("link", "")
