@@ -1,0 +1,247 @@
+"""Durable SQLite-backed audit worker.
+
+The API may opportunistically process one queued job after accepting a request.
+A dedicated worker process provides restart recovery and retries for self-hosted
+deployments. SQLite transactions ensure a job is claimed by only one worker.
+"""
+from __future__ import annotations
+
+import os
+import sqlite3
+import threading
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Callable
+
+from .audit import AuditOptions, audit_site
+
+
+MAX_ATTEMPTS = 3
+
+
+def _connect(path: str) -> sqlite3.Connection:
+    db = sqlite3.connect(path, timeout=30.0)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys = ON")
+    db.execute("PRAGMA busy_timeout = 30000")
+    return db
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _lease_until(seconds: int) -> str:
+    return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
+
+
+def claim_next_job(
+    db_path: str, *, worker_id: str, lease_seconds: int = 300,
+    max_attempts: int = MAX_ATTEMPTS,
+) -> dict | None:
+    """Atomically claim the oldest queued job or recover an expired lease."""
+    now = _now()
+    db = _connect(db_path)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """UPDATE audit_queue
+               SET status = 'failed', worker_id = NULL, lease_expires_at = NULL,
+                   updated_at = ?, last_error = 'Worker lease expired after maximum attempts.'
+               WHERE status = 'running' AND lease_expires_at < ? AND attempt_count >= ?""",
+            (now, now, max_attempts),
+        )
+        db.execute(
+            """UPDATE audits SET status = 'failed', finished_at = ?,
+               error = 'Audit worker stopped before completing this job.'
+               WHERE id IN (
+                 SELECT audit_id FROM audit_queue WHERE status = 'failed'
+               ) AND status IN ('queued', 'running')""",
+            (now,),
+        )
+        row = db.execute(
+            """SELECT q.audit_id, q.max_pages, q.max_depth, q.timeout,
+                      q.attempt_count, a.project_id, p.base_url
+               FROM audit_queue q
+               JOIN audits a ON a.id = q.audit_id
+               JOIN projects p ON p.id = a.project_id
+               WHERE q.attempt_count < ?
+                 AND (q.status = 'queued'
+                      OR (q.status = 'running' AND q.lease_expires_at < ?))
+               ORDER BY q.created_at ASC, q.audit_id ASC
+               LIMIT 1""",
+            (max_attempts, now),
+        ).fetchone()
+        if row is None:
+            db.commit()
+            return None
+        attempt = row["attempt_count"] + 1
+        db.execute(
+            """UPDATE audit_queue
+               SET status = 'running', attempt_count = ?, worker_id = ?,
+                   lease_expires_at = ?, updated_at = ?
+               WHERE audit_id = ?""",
+            (attempt, worker_id, _lease_until(lease_seconds), now, row["audit_id"]),
+        )
+        db.execute(
+            "UPDATE audits SET status = 'running', finished_at = NULL, error = NULL WHERE id = ?",
+            (row["audit_id"],),
+        )
+        db.commit()
+        return {
+            "audit_id": row["audit_id"],
+            "project_id": row["project_id"],
+            "target": row["base_url"],
+            "options": AuditOptions(
+                max_pages=row["max_pages"],
+                max_depth=row["max_depth"],
+                timeout=row["timeout"],
+            ),
+            "attempt_count": attempt,
+        }
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def _heartbeat(db_path: str, audit_id: str, worker_id: str, lease_seconds: int, stop: threading.Event) -> None:
+    interval = max(1.0, lease_seconds / 3)
+    while not stop.wait(interval):
+        db = _connect(db_path)
+        try:
+            db.execute(
+                """UPDATE audit_queue SET lease_expires_at = ?, updated_at = ?
+                   WHERE audit_id = ? AND worker_id = ? AND status = 'running'""",
+                (_lease_until(lease_seconds), _now(), audit_id, worker_id),
+            )
+            db.commit()
+        finally:
+            db.close()
+
+
+def _finish_success(db_path: str, audit_id: str, worker_id: str, report_json: str) -> None:
+    now = _now()
+    db = _connect(db_path)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        owner = db.execute(
+            "SELECT 1 FROM audit_queue WHERE audit_id = ? AND worker_id = ? AND status = 'running'",
+            (audit_id, worker_id),
+        ).fetchone()
+        if owner is None:
+            db.commit()
+            return
+        db.execute(
+            """UPDATE audits SET status = 'completed', finished_at = ?,
+               report_json = ?, error = NULL WHERE id = ?""",
+            (now, report_json, audit_id),
+        )
+        db.execute(
+            """UPDATE audit_queue SET status = 'completed', worker_id = NULL,
+               lease_expires_at = NULL, updated_at = ?, last_error = NULL
+               WHERE audit_id = ? AND worker_id = ?""",
+            (now, audit_id, worker_id),
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def _finish_failure(
+    db_path: str, audit_id: str, worker_id: str, attempt_count: int,
+    max_attempts: int = MAX_ATTEMPTS,
+) -> None:
+    now = _now()
+    retry = attempt_count < max_attempts
+    queue_status = "queued" if retry else "failed"
+    audit_status = "queued" if retry else "failed"
+    message = "Audit attempt failed; retry scheduled." if retry else "Audit failed after maximum attempts."
+    db = _connect(db_path)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        owner = db.execute(
+            "SELECT 1 FROM audit_queue WHERE audit_id = ? AND worker_id = ? AND status = 'running'",
+            (audit_id, worker_id),
+        ).fetchone()
+        if owner is None:
+            db.commit()
+            return
+        db.execute(
+            """UPDATE audit_queue SET status = ?, worker_id = NULL,
+               lease_expires_at = NULL, updated_at = ?, last_error = ?
+               WHERE audit_id = ? AND worker_id = ?""",
+            (queue_status, now, message, audit_id, worker_id),
+        )
+        db.execute(
+            """UPDATE audits SET status = ?, finished_at = ?, error = ?
+               WHERE id = ?""",
+            (audit_status, None if retry else now, message, audit_id),
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def process_next_job(
+    db_path: str, *, audit_function: Callable = audit_site,
+    worker_id: str | None = None, lease_seconds: int | None = None,
+    max_attempts: int = MAX_ATTEMPTS,
+) -> bool:
+    """Process one job. Returns False when the queue is empty."""
+    worker = worker_id or "inline-" + uuid.uuid4().hex
+    lease = lease_seconds or int(os.getenv("RANKBRIDGE_WORKER_LEASE_SECONDS", "300"))
+    job = claim_next_job(
+        db_path, worker_id=worker, lease_seconds=lease, max_attempts=max_attempts,
+    )
+    if job is None:
+        return False
+    stop = threading.Event()
+    heartbeat = threading.Thread(
+        target=_heartbeat,
+        args=(db_path, job["audit_id"], worker, lease, stop),
+        daemon=True,
+    )
+    heartbeat.start()
+    try:
+        report = audit_function(job["target"], job["options"])
+        _finish_success(db_path, job["audit_id"], worker, report.model_dump_json())
+    except Exception:
+        _finish_failure(
+            db_path, job["audit_id"], worker, job["attempt_count"],
+            max_attempts=max_attempts,
+        )
+    finally:
+        stop.set()
+        heartbeat.join(timeout=2)
+    return True
+
+
+def run_worker() -> None:
+    """Run the persistent worker loop until the process is stopped."""
+    db_path = os.getenv("RANKBRIDGE_DATABASE_PATH", "rankbridge.sqlite3")
+    worker_id = "worker-" + uuid.uuid4().hex
+    poll_seconds = max(0.2, float(os.getenv("RANKBRIDGE_WORKER_POLL_SECONDS", "2")))
+    lease_seconds = max(30, int(os.getenv("RANKBRIDGE_WORKER_LEASE_SECONDS", "300")))
+    print("RankBridge audit worker started.")
+    while True:
+        try:
+            worked = process_next_job(
+                db_path, worker_id=worker_id, lease_seconds=lease_seconds,
+            )
+            if not worked:
+                time.sleep(poll_seconds)
+        except KeyboardInterrupt:
+            print("RankBridge audit worker stopping.")
+            return
+        except Exception:
+            print("RankBridge worker loop encountered an error; retrying.")
+            time.sleep(poll_seconds)
