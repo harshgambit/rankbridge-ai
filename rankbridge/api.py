@@ -24,6 +24,7 @@ from .crawler import validate_public_url
 from .models import AuditReport
 from .tenancy import authenticate_tenant_api_key, create_organization, initialize_tenant_schema
 from .visibility import build_visibility_report
+from .google_search_console import initialize_gsc_schema
 
 
 ALL_SCOPES = frozenset({"projects:read", "projects:write", "audits:read", "audits:write"})
@@ -127,6 +128,7 @@ def _initialize_database(db_path: str) -> None:
         """)
         initialize_tenant_schema(db)
         initialize_browser_auth_schema(db)
+        initialize_gsc_schema(db)
         db.execute("""
             CREATE TABLE IF NOT EXISTS visibility_imports (
                 id TEXT PRIMARY KEY,
@@ -490,6 +492,195 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             "created_at": row["created_at"],
             "report": json.loads(row["report_json"]),
         }
+
+    def gsc_settings():
+        values = {
+            "client_id": os.getenv("RANKBRIDGE_GSC_CLIENT_ID", ""),
+            "client_secret": os.getenv("RANKBRIDGE_GSC_CLIENT_SECRET", ""),
+            "redirect_uri": os.getenv("RANKBRIDGE_GSC_REDIRECT_URI", ""),
+            "encryption_key": os.getenv("RANKBRIDGE_TOKEN_ENCRYPTION_KEY", ""),
+        }
+        if not all(values.values()):
+            raise HTTPException(
+                status_code=503,
+                detail="Google Search Console integration is not configured.",
+            )
+        if not values["redirect_uri"].startswith("https://"):
+            raise HTTPException(status_code=503, detail="Google OAuth redirect URI must use HTTPS.")
+        try:
+            from .google_search_console import _encryption_key
+            _encryption_key(values["encryption_key"])
+        except ValueError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return values
+
+    def require_browser_principal(principal: RequestPrincipal) -> None:
+        if not principal.actor_user_id or not principal.organization_id:
+            raise HTTPException(
+                status_code=403,
+                detail="This integration requires a signed-in browser user.",
+            )
+
+    @app.get("/integrations/google-search-console/connect", include_in_schema=False)
+    def gsc_connect(
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        settings = gsc_settings()
+        from .google_search_console import create_gsc_transaction
+        with _connect(db_path) as db:
+            transaction = create_gsc_transaction(
+                db, client_id=settings["client_id"],
+                redirect_uri=settings["redirect_uri"],
+                organization_id=principal.organization_id,
+                user_id=principal.actor_user_id,
+            )
+        from fastapi.responses import RedirectResponse
+        response = RedirectResponse(transaction.authorization_url, status_code=302)
+        response.set_cookie(
+            "rb_gsc_state", transaction.state,
+            httponly=True,
+            secure=os.getenv("RANKBRIDGE_COOKIE_SECURE", "true").lower() != "false",
+            samesite="lax", path="/integrations/google-search-console/callback",
+            max_age=600,
+        )
+        return response
+
+    @app.get("/integrations/google-search-console/callback", include_in_schema=False)
+    def gsc_callback(
+        code: str | None = None,
+        state: str | None = None,
+        error: str | None = None,
+        cookie_header: str | None = Header(default=None, alias="Cookie"),
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        if error or not code or not state:
+            raise HTTPException(status_code=400, detail="Google Search Console authorization was not completed.")
+        from http.cookies import SimpleCookie
+        cookie = SimpleCookie()
+        try:
+            cookie.load(cookie_header or "")
+            cookie_state = cookie["rb_gsc_state"].value
+        except Exception:
+            raise HTTPException(status_code=400, detail="Google OAuth state cookie is missing.")
+        if not hmac.compare_digest(cookie_state, state):
+            raise HTTPException(status_code=400, detail="Google OAuth state does not match this browser.")
+        settings = gsc_settings()
+        from .google_search_console import consume_gsc_transaction, save_gsc_connection
+        with _connect(db_path) as db:
+            transaction = consume_gsc_transaction(
+                db, state=state, organization_id=principal.organization_id,
+                user_id=principal.actor_user_id,
+            )
+        if transaction is None:
+            raise HTTPException(status_code=400, detail="Google OAuth state is invalid, expired, or already used.")
+        import httpx
+        try:
+            token_response = httpx.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "grant_type": "authorization_code",
+                    "code": code,
+                    "redirect_uri": settings["redirect_uri"],
+                    "client_id": settings["client_id"],
+                    "client_secret": settings["client_secret"],
+                    "code_verifier": transaction.code_verifier,
+                },
+                headers={"Accept": "application/json"},
+                timeout=10.0,
+                follow_redirects=False,
+            )
+            token_response.raise_for_status()
+            token_payload = token_response.json()
+            refresh_token = token_payload.get("refresh_token")
+            if not isinstance(refresh_token, str) or not refresh_token:
+                raise ValueError("Google did not issue a refresh token.")
+            with _connect(db_path) as db:
+                save_gsc_connection(
+                    db, organization_id=principal.organization_id,
+                    user_id=principal.actor_user_id, refresh_token=refresh_token,
+                    encryption_key=settings["encryption_key"],
+                )
+                record_tenant_event(
+                    db, principal, action="integration.google_search_console.connected",
+                    resource_type="integration", resource_id="google_search_console",
+                )
+        except Exception:
+            raise HTTPException(
+                status_code=502,
+                detail="Google token exchange failed. Check OAuth configuration and try connecting again.",
+            )
+        from fastapi.responses import RedirectResponse
+        response = RedirectResponse("/dashboard?gsc=connected", status_code=303)
+        response.delete_cookie("rb_gsc_state", path="/integrations/google-search-console/callback")
+        return response
+
+    @app.get("/v1/integrations/google-search-console/properties", dependencies=auth)
+    def gsc_properties(principal: RequestPrincipal = Depends(authenticate)):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:read")
+        settings = gsc_settings()
+        from .google_search_console import get_gsc_refresh_token
+        with _connect(db_path) as db:
+            refresh_token = get_gsc_refresh_token(
+                db, organization_id=principal.organization_id,
+                encryption_key=settings["encryption_key"],
+            )
+        if refresh_token is None:
+            raise HTTPException(status_code=404, detail="Google Search Console is not connected.")
+        import httpx
+        try:
+            refreshed = httpx.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "grant_type": "refresh_token",
+                    "refresh_token": refresh_token,
+                    "client_id": settings["client_id"],
+                    "client_secret": settings["client_secret"],
+                },
+                headers={"Accept": "application/json"},
+                timeout=10.0,
+                follow_redirects=False,
+            )
+            refreshed.raise_for_status()
+            access_token = refreshed.json().get("access_token")
+            if not isinstance(access_token, str) or not access_token:
+                raise ValueError("Google refresh response did not contain an access token.")
+            response = httpx.get(
+                "https://searchconsole.googleapis.com/webmasters/v3/sites",
+                headers={"Authorization": "Bearer " + access_token, "Accept": "application/json"},
+                timeout=10.0,
+                follow_redirects=False,
+            )
+            response.raise_for_status()
+            entries = response.json().get("siteEntry", [])
+            properties = [
+                {
+                    "site_url": entry.get("siteUrl"),
+                    "permission_level": entry.get("permissionLevel"),
+                    "is_owner": entry.get("permissionLevel") == "siteOwner",
+                }
+                for entry in entries
+                if isinstance(entry, dict) and isinstance(entry.get("siteUrl"), str)
+            ]
+            return {"properties": properties}
+        except Exception:
+            raise HTTPException(status_code=502, detail="Could not retrieve Search Console properties from Google.")
+
+    @app.delete("/v1/integrations/google-search-console", dependencies=auth)
+    def gsc_disconnect(principal: RequestPrincipal = Depends(authenticate)):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        from .google_search_console import disconnect_gsc
+        with _connect(db_path) as db:
+            removed = disconnect_gsc(db, organization_id=principal.organization_id)
+            if removed:
+                record_tenant_event(
+                    db, principal, action="integration.google_search_console.disconnected",
+                    resource_type="integration", resource_id="google_search_console",
+                )
+        return {"disconnected": removed}
 
     @app.get("/v1/events", dependencies=auth)
     def list_activity_events(
