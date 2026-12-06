@@ -40,6 +40,18 @@
         </form>
         <p id="project-message" class="message" role="status"></p>
       </section>
+      <section class="panel visibility-panel">
+        <div class="section-heading"><div><div class="eyebrow">SEARCH PERFORMANCE</div><h2>Search visibility</h2></div></div>
+        <p>Import a Google Search Console performance CSV export to track observed clicks, impressions and average position.</p>
+        <form id="visibility-form" class="visibility-form">
+          <label for="visibility-file">Search Console CSV export</label>
+          <input id="visibility-file" type="file" accept=".csv,text/csv" required>
+          <button type="submit">Import CSV</button>
+        </form>
+        <p id="visibility-message" class="message" role="status"></p>
+        <p id="visibility-list-message" class="message" role="status"></p>
+        <div id="visibility-imports" class="visibility-imports"></div>
+      </section>
       <div id="projects" class="project-grid"></div>
       <section id="results" class="panel results-panel" hidden>
         <div class="section-heading"><div><div class="eyebrow">AUDIT DETAILS</div><h2 id="results-title">Audit report</h2></div><button id="close-results" class="button-secondary">Close</button></div>

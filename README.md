@@ -230,8 +230,9 @@ configuration and must never be taken from an unverified token.
 
 ## Search visibility imports (API)
 
-The API can import a Google Search Console performance CSV export into the
-authenticated workspace:
+The API and dashboard can import a Google Search Console performance CSV export into the
+authenticated workspace. In the dashboard, use the **Search visibility** panel
+to select a CSV file (up to 1 MB) and review saved snapshots. The API endpoints are:
 
 - `POST /v1/visibility/import` with JSON fields `csv_text` and optional
   `source_name` (maximum CSV payload: 1 MB).
