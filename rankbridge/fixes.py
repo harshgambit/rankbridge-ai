@@ -104,6 +104,12 @@ _RULES: dict[str, dict] = {
         "change": "Add relevant contextual links to related pages where they help visitors navigate.",
         "risk": "low", "approval": False,
     },
+    "X_ROBOTS_NOINDEX": {
+        "title": "Verify X-Robots-Tag noindex intent",
+        "change": "Confirm whether the response should be excluded from indexing; change server or CDN headers only when explicitly intended.",
+        "risk": "high", "approval": True,
+        "notes": ["This directive can affect indexing independently of HTML metadata."],
+    },
     "META_NOINDEX": {
         "title": "Verify noindex intent",
         "change": "Confirm whether the page should be excluded from search indexing; remove noindex only if explicitly intended to be indexable.",
