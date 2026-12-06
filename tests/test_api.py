@@ -66,6 +66,16 @@ def test_audit_job_is_persisted_and_report_can_be_retrieved(client, monkeypatch)
     assert result.status_code == 200
     assert result.json()["status"] == "completed"
     assert result.json()["report"]["pages_crawled"] == 1
+    with api._connect(client.app.state.database_path) as db:
+        queued = db.execute(
+            "SELECT max_pages, max_depth, timeout, status, attempt_count FROM audit_queue WHERE audit_id = ?",
+            (audit_id,),
+        ).fetchone()
+    assert queued["max_pages"] == 7
+    assert queued["max_depth"] == 1
+    assert queued["timeout"] == 5
+    assert queued["status"] == "completed"
+    assert queued["attempt_count"] == 1
 
 
 def test_unknown_project_returns_404(client):
