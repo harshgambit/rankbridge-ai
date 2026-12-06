@@ -16,6 +16,7 @@ mcp = ["mcp>=1.0,<2"]
 [project.scripts]
 rankbridge = "rankbridge.cli:app"
 rankbridge-api = "rankbridge.api:run"
+rankbridge-worker = "rankbridge.worker:run_worker"
 rankbridge-mcp = "rankbridge.mcp_server:run"
 [tool.setuptools.packages.find]
 include = ["rankbridge*"]
