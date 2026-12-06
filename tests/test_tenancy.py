@@ -37,7 +37,8 @@ def create_org(db, subject):
 
 def test_schema_migration_is_idempotent_and_preserves_legacy_projects(db):
     db.execute(
-        "INSERT INTO projects VALUES ('legacy', 'Legacy', 'https://example.com', 'now')"
+        "INSERT INTO projects (id, name, base_url, created_at) "
+        "VALUES ('legacy', 'Legacy', 'https://example.com', 'now')"
     )
     initialize_tenant_schema(db)
     row = db.execute("SELECT organization_id FROM projects WHERE id='legacy'").fetchone()
