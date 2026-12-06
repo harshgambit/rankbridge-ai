@@ -408,3 +408,16 @@ makes encrypted integration credentials unreadable. Container deployment is
 self-hosted single-node operation, not a managed SaaS service; production
 deployments still need TLS, firewall/egress policy, monitoring, restore drills,
 secret management and security review.
+
+
+## WordPress AI metadata drafts (preview only)
+
+After opening a completed audit report, select a published WordPress post and
+choose **Draft SEO metadata with AI**. RankBridge sends the selected post's
+bounded plain-text content and findings for that exact URL to the configured AI
+provider, then stores a proposed title and excerpt in RankBridge. The draft
+shows current/proposed text, rationale, evidence codes and limitations.
+
+Drafts can be approved or rejected, but approval only records a human decision.
+No WordPress content is updated or published. The AI provider key remains
+server-side. Review the provider's data handling before sending private content.
