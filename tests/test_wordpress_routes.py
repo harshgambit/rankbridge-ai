@@ -50,8 +50,8 @@ def test_wordpress_connect_list_content_and_disconnect(tmp_path, monkeypatch):
             return SimpleNamespace(
                 raise_for_status=lambda: None,
                 json=lambda: {
-                    "id": 42, "name": "Site Reviewer", "roles": ["administrator"],
-                    "capabilities": {"read": True, "edit_posts": True, "manage_options": True},
+                    "id": 42, "name": "Site Reviewer", "roles": ["subscriber"],
+                    "capabilities": {"read": True},
                 },
             )
         assert url.endswith("/wp-json/wp/v2/posts")
@@ -83,7 +83,7 @@ def test_wordpress_connect_list_content_and_disconnect(tmp_path, monkeypatch):
     assert connected.status_code == 201
     assert connected.json()["connected"] is True
     assert connected.json()["wp_user_id"] == 42
-    assert connected.json()["write_capable"] is True
+    assert connected.json()["write_capable"] is False
 
     with api._connect(client.app.state.database_path) as db:
         encrypted = db.execute(
@@ -183,3 +183,35 @@ def test_wordpress_connection_is_tenant_scoped(tmp_path, monkeypatch):
 
     assert client.get("/v1/integrations/wordpress", cookies=cookies_b).status_code == 404
     assert client.get("/v1/integrations/wordpress/content", cookies=cookies_b).status_code == 404
+
+
+def test_wordpress_rejects_write_capable_account_before_storing_password(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    organization_id, session, cookies = browser_identity(client, "wp-admin-rejected")
+    monkeypatch.setattr(
+        httpx, "get",
+        lambda url, **kwargs: SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {
+                "id": 99, "name": "Administrator", "roles": ["administrator"],
+                "capabilities": {"read": True, "edit_posts": True, "manage_options": True},
+            },
+        ),
+    )
+    response = client.post(
+        "/v1/integrations/wordpress/connect",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={
+            "site_url": "https://example.com",
+            "username": "administrator",
+            "application_password": "adminapplicationpasswordlong",
+        },
+    )
+    assert response.status_code == 422
+    assert "write capabilities" in response.json()["detail"]
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            "SELECT 1 FROM wordpress_connections WHERE organization_id = ?",
+            (organization_id,),
+        ).fetchone() is None

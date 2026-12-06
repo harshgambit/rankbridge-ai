@@ -371,8 +371,9 @@ write endpoint.
 
 Disconnecting removes the encrypted credential from RankBridge. For provider
 revocation, manually delete the Application Password in WordPress under the
-connected user's Profile → Application Passwords. Never use an administrator
-account if a least-privilege read-only account is available. Production hosts
+connected user's Profile → Application Passwords. RankBridge enforces this boundary at connection time: accounts with content or
+site write capabilities are rejected and their credentials are not stored. Use
+a dedicated subscriber or custom read-only role. Production hosts
 must also enforce outbound network restrictions to mitigate DNS rebinding.
 
 
