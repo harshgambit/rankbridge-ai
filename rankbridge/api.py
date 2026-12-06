@@ -568,20 +568,41 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         clause, params = project_filter(principal)
         with _connect(db_path) as db:
             project = db.execute(
-                "SELECT id, base_url FROM projects WHERE id = ?" + clause,
+                "SELECT id, base_url, organization_id FROM projects WHERE id = ?" + clause,
                 (project_id, *params),
             ).fetchone()
             if project is None:
                 raise HTTPException(status_code=404, detail="Project not found.")
-            active_sql = "SELECT COUNT(*) FROM audits a JOIN projects p ON p.id = a.project_id WHERE a.status IN ('queued', 'running')"
-            if not principal.operator:
-                active_sql += " AND p.organization_id = ?"
-                active_params = (principal.organization_id,)
-            else:
-                active_params = ()
-            active = db.execute(active_sql, active_params).fetchone()[0]
-            if active >= 3:
-                raise HTTPException(status_code=429, detail="Audit queue is full; retry after a job finishes.")
+            organization_id = project["organization_id"]
+            max_active = max(1, int(os.getenv("RANKBRIDGE_TENANT_MAX_ACTIVE_AUDITS", "3")))
+            active = db.execute(
+                """SELECT COUNT(*) FROM audits a
+                   JOIN projects p ON p.id = a.project_id
+                   WHERE a.status IN ('queued', 'running')
+                     AND p.organization_id IS ?""",
+                (organization_id,),
+            ).fetchone()[0]
+            if active >= max_active:
+                raise HTTPException(
+                    status_code=429,
+                    detail="This workspace has reached its active audit limit. Wait for an audit to finish.",
+                )
+            monthly_budget = int(os.getenv("RANKBRIDGE_TENANT_MONTHLY_PAGE_BUDGET", "1000"))
+            if monthly_budget > 0:
+                window_start = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+                requested_pages = db.execute(
+                    """SELECT COALESCE(SUM(q.max_pages), 0)
+                       FROM audit_queue q
+                       JOIN audits a ON a.id = q.audit_id
+                       JOIN projects p ON p.id = a.project_id
+                       WHERE p.organization_id IS ? AND a.created_at >= ?""",
+                    (organization_id, window_start),
+                ).fetchone()[0]
+                if requested_pages + payload.max_pages > monthly_budget:
+                    raise HTTPException(
+                        status_code=429,
+                        detail="This workspace has reached its rolling 30-day requested crawl-page budget.",
+                    )
             audit_id = str(uuid.uuid4())
             created_at = _now()
             db.execute(
