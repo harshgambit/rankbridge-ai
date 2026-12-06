@@ -12,12 +12,13 @@ Requires Python 3.11+.
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+.\\.venv\\Scripts\\Activate.ps1
 python -m pip install -e .
 rankbridge audit https://example.com --max-pages 30
+rankbridge fixes
 ```
 
-The audit writes `rankbridge-report.json` and `rankbridge-report.html` in the current directory. Regenerate the HTML with `rankbridge report --format html`.
+The audit writes `rankbridge-report.json` and `rankbridge-report.html`. The fixes command reads the JSON audit and writes `rankbridge-fix-plan.json`. You can specify paths with `rankbridge fixes --input audit.json --output proposed-fixes.json`.
 
 ## Current checks
 
@@ -31,6 +32,12 @@ The audit writes `rankbridge-report.json` and `rankbridge-report.html` in the cu
 - Robots meta `noindex` directives
 - JSON-LD syntax parsing
 
+## Fix recommendation engine
+
+The preview-only planner maps known finding codes to narrowly scoped recommendations, labels each proposal with low/medium/high risk, and flags changes that require explicit approval. Unknown finding codes are left for manual review.
+
+**No fixes are applied.** The planner does not edit HTML, files, server settings, or CMS content. Canonical and indexability changes are high risk and always require approval. The generated before/after fields describe the proposed direction, not an automatically generated patch.
+
 AEO heuristics are advisory, not a measure of whether an AI system will cite a page.
 
 ## Safety
@@ -41,13 +48,13 @@ AEO heuristics are advisory, not a measure of whether an AI system will cite a p
 - `robots.txt` is respected by default.
 - Page count, crawl depth, timeout and response size are bounded.
 - Downloaded JavaScript is never executed.
-- This MVP produces recommendations only; it does not modify websites or CMS content.
+- The remediation planner is preview-only and never mutates the audited site.
 
 **Deployment warning:** application-level DNS checks alone cannot fully prevent DNS rebinding. A production hosted crawler needs network-level egress filtering, domain ownership verification, tenant isolation, quotas, and security review. Only audit websites you own or are authorized to assess.
 
 ## Project status
 
-Early MVP: Python CLI, crawler, sitemap seeding, deterministic audit engine, JSON/HTML reporting, and initial tests. JavaScript rendering, authenticated API, hosted dashboard, CMS integrations, approval workflows, historical monitoring, and MCP server are planned—not yet implemented.
+Early MVP: Python CLI, crawler, sitemap seeding, deterministic audit engine, JSON/HTML reporting, preview-only fix planner, and initial tests. JavaScript rendering, authenticated API, hosted dashboard, CMS integrations, approved fix execution, historical monitoring, and MCP server are planned—not yet implemented.
 
 ## Development
 
