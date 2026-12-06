@@ -22,7 +22,7 @@ from .audit import AuditOptions, audit_site
 from .browser_auth import initialize_browser_auth_schema
 from .crawler import validate_public_url
 from .models import AuditReport
-from .tenancy import authenticate_tenant_api_key, initialize_tenant_schema
+from .tenancy import authenticate_tenant_api_key, create_organization, initialize_tenant_schema
 
 
 ALL_SCOPES = frozenset({"projects:read", "projects:write", "audits:read", "audits:write"})
