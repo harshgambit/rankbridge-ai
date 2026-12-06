@@ -32,6 +32,7 @@ class RequestPrincipal:
     organization_id: str | None
     scopes: frozenset[str]
     operator: bool = False
+    key_id: str | None = None
 
 
 class ProjectCreate(BaseModel):
@@ -176,6 +177,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         return RequestPrincipal(
             organization_id=tenant_key.organization_id,
             scopes=tenant_key.scopes,
+            key_id=tenant_key.key_id,
         )
 
     def require_scope(principal: RequestPrincipal, scope: str) -> None:
@@ -186,6 +188,30 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         if principal.operator:
             return "", ()
         return " AND organization_id = ?", (principal.organization_id,)
+
+    def record_tenant_event(
+        db: sqlite3.Connection,
+        principal: RequestPrincipal,
+        *,
+        action: str,
+        resource_type: str,
+        resource_id: str,
+        metadata: dict | None = None,
+    ) -> None:
+        """Record tenant activity without storing credentials or sensitive payloads."""
+        if principal.operator or principal.organization_id is None:
+            return
+        db.execute(
+            """INSERT INTO tenant_audit_events
+               (id, organization_id, actor_key_id, action, resource_type,
+                resource_id, metadata_json, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                str(uuid.uuid4()), principal.organization_id, principal.key_id,
+                action, resource_type, resource_id,
+                json.dumps(metadata or {}, separators=(",", ":")), _now(),
+            ),
+        )
 
     auth = [Depends(authenticate)]
 
@@ -208,6 +234,10 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             db.execute(
                 "INSERT INTO projects (id, name, base_url, created_at, organization_id) VALUES (?, ?, ?, ?, ?)",
                 (project.id, project.name, project.base_url, project.created_at, principal.organization_id),
+            )
+            record_tenant_event(
+                db, principal, action="project.created", resource_type="project",
+                resource_id=project.id, metadata={"name": project.name},
             )
         return project
 
@@ -299,11 +329,52 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 "INSERT INTO audits (id, project_id, status, created_at) VALUES (?, ?, 'queued', ?)",
                 (audit_id, project_id, created_at),
             )
+            record_tenant_event(
+                db, principal, action="audit.queued", resource_type="audit",
+                resource_id=audit_id, metadata={"project_id": project_id},
+            )
         options = AuditOptions(
             max_pages=payload.max_pages, max_depth=payload.max_depth, timeout=payload.timeout,
         )
         background.add_task(_run_audit_job, db_path, audit_id, project["base_url"], options)
         return AuditRead(id=audit_id, project_id=project_id, status="queued", created_at=created_at)
+
+    @app.get("/v1/events", dependencies=auth)
+    def list_activity_events(
+        limit: int = 50, offset: int = 0,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        """List activity visible to the authenticated organization."""
+        require_scope(principal, "audits:read")
+        if limit < 1 or limit > 100 or offset < 0:
+            raise HTTPException(status_code=422, detail="limit must be 1-100 and offset must be non-negative.")
+        sql = (
+            "SELECT id, organization_id, actor_user_id, actor_key_id, action, "
+            "resource_type, resource_id, metadata_json, created_at "
+            "FROM tenant_audit_events"
+        )
+        params: tuple = ()
+        if not principal.operator:
+            sql += " WHERE organization_id = ?"
+            params = (principal.organization_id,)
+        sql += " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+        params += (limit, offset)
+        with _connect(db_path) as db:
+            rows = db.execute(sql, params).fetchall()
+        return [
+            {
+                "id": row["id"],
+                "organization_id": row["organization_id"],
+                "actor_user_id": row["actor_user_id"],
+                "actor_key_id": row["actor_key_id"],
+                "action": row["action"],
+                "resource_type": row["resource_type"],
+                "resource_id": row["resource_id"],
+                "metadata": json.loads(row["metadata_json"]),
+                "created_at": row["created_at"],
+            }
+            for row in rows
+        ]
 
     @app.get("/v1/audits/{audit_id}", response_model=AuditRead, dependencies=auth)
     def get_audit(audit_id: str, principal: RequestPrincipal = Depends(authenticate)):
