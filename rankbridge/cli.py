@@ -81,10 +81,6 @@ def version():
     console.print(f"RankBridge AI {__version__}")
 
 
-if __name__ == "__main__":
-    app()
-
-
 @app.command()
 def visibility(
     input_file: Path = typer.Argument(..., exists=True, readable=True, help="Search Console performance CSV export."),
@@ -101,3 +97,7 @@ def visibility(
     console.print(f"Impression-weighted average position {report.average_position:.2f}")
     console.print(f"Saved {output_file}")
     console.print("These are imported Search Console metrics, not RankBridge heuristic scores.")
+
+
+if __name__ == "__main__":
+    app()
