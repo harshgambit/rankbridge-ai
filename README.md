@@ -298,3 +298,10 @@ Console settings or website content. Configure HTTPS and secure cookies before
 using it outside local development. Google OAuth consent-screen verification,
 provider quotas, automated data sync and independent security review remain
 deployment/operator responsibilities.
+
+
+The dashboard also exposes the optional Google Search Console connection and
+on-demand sync workflow for browser-session users. Connect Google, choose an
+owner-level property, select a date range and query/page dimension, then review
+saved snapshots in the dashboard. API-key-only sessions retain CSV import but
+do not display Google OAuth controls.

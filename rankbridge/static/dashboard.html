@@ -52,6 +52,24 @@
         <p id="visibility-list-message" class="message" role="status"></p>
         <div id="visibility-imports" class="visibility-imports"></div>
       </section>
+      <section id="gsc-panel" class="panel gsc-panel">
+        <div class="section-heading"><div><div class="eyebrow">LIVE SEARCH DATA</div><h2>Google Search Console</h2></div></div>
+        <p>Connect a Google account with read-only access. RankBridge syncs only properties where that account has owner permission.</p>
+        <button id="gsc-connect-button" type="button">Connect Google Search Console</button>
+        <div id="gsc-connected" hidden>
+          <form id="gsc-sync-form" class="gsc-sync-form">
+            <label for="gsc-property">Verified owner property<select id="gsc-property" required></select></label>
+            <label for="gsc-start-date">Start date<input id="gsc-start-date" type="date" required></label>
+            <label for="gsc-end-date">End date<input id="gsc-end-date" type="date" required></label>
+            <label for="gsc-dimension">Break down by<select id="gsc-dimension"><option value="query">Search query</option><option value="page">Page</option></select></label>
+            <button id="gsc-sync-button" type="submit">Sync Search Console data</button>
+          </form>
+          <p id="gsc-message" class="message" role="status"></p>
+          <div id="gsc-sync-history" class="visibility-imports"></div>
+          <button id="gsc-disconnect-button" class="button-secondary" type="button">Disconnect Google</button>
+        </div>
+        <p id="gsc-connect-message" class="message" role="status"></p>
+      </section>
       <div id="projects" class="project-grid"></div>
       <section id="results" class="panel results-panel" hidden>
         <div class="section-heading"><div><div class="eyebrow">AUDIT DETAILS</div><h2 id="results-title">Audit report</h2></div><button id="close-results" class="button-secondary">Close</button></div>
