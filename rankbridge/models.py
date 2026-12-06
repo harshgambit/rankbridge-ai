@@ -1,0 +1,34 @@
+from pydantic import BaseModel, Field
+
+class Finding(BaseModel):
+    code: str
+    category: str
+    severity: str
+    title: str
+    detail: str
+    recommendation: str
+    url: str
+
+class PageResult(BaseModel):
+    url: str
+    status_code: int
+    title: str = ""
+    description: str = ""
+    headings: list[str] = Field(default_factory=list)
+    internal_links: int = 0
+    images_missing_alt: int = 0
+    json_ld_blocks: int = 0
+    findings: list[Finding] = Field(default_factory=list)
+
+class AuditReport(BaseModel):
+    target: str
+    pages_crawled: int
+    pages_skipped: int = 0
+    findings: list[Finding] = Field(default_factory=list)
+    pages: list[PageResult] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+
+    @property
+    def score(self) -> int:
+        weights = {"critical": 15, "high": 8, "medium": 4, "low": 1}
+        return max(0, 100 - sum(weights.get(f.severity, 0) for f in self.findings))
