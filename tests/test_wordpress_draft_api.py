@@ -231,6 +231,17 @@ def test_wordpress_ai_draft_requires_configured_provider(tmp_path, monkeypatch):
     organization_id, session, cookies = identity(client, "wp-draft-no-provider")
     add_audit(client, organization_id)
     monkeypatch.delenv("RANKBRIDGE_AI_API_KEY", raising=False)
+    def fake_stream(method, url, **kwargs):
+        post = {
+            "id": 7, "status": "publish", "link": "https://example.com/seo-basics/",
+            "title": {"rendered": ""}, "excerpt": {"rendered": "Current excerpt"},
+            "content": {"rendered": "Existing content"},
+        }
+        return nullcontext(SimpleNamespace(
+            raise_for_status=lambda: None,
+            iter_bytes=lambda: [json.dumps(post).encode("utf-8")],
+        ))
+    monkeypatch.setattr(httpx, "stream", fake_stream)
     response = client.post(
         "/v1/integrations/wordpress/drafts",
         cookies=cookies,
