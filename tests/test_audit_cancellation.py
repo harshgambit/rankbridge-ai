@@ -139,3 +139,29 @@ def test_running_cancel_is_preserved_if_audit_function_raises(tmp_path):
         audit = db.execute("SELECT status, error FROM audits WHERE id = ?", ("failure-audit",)).fetchone()
     assert audit["status"] == "cancelled"
     assert "private crawler" not in audit["error"]
+
+
+def test_cancelled_running_job_is_not_recovered_after_worker_lease_expires(tmp_path):
+    application = api.create_app(
+        api_key=OPERATOR_KEY,
+        database_path=str(tmp_path / "cancel-expired-lease.sqlite3"),
+    )
+    client = TestClient(application)
+    _, headers = create_tenant_audit(client, "cancel-expired", "expired-audit")
+    claim_next_job(client.app.state.database_path, worker_id="worker-before-crash")
+    response = client.post("/v1/audits/expired-audit/cancel", headers=headers)
+    assert response.json()["status"] == "cancelling"
+    with api._connect(client.app.state.database_path) as db:
+        db.execute(
+            "UPDATE audit_queue SET lease_expires_at = ? WHERE audit_id = ?",
+            ("2000-01-01T00:00:00+00:00", "expired-audit"),
+        )
+    assert claim_next_job(
+        client.app.state.database_path, worker_id="replacement-worker",
+    ) is None
+    with api._connect(client.app.state.database_path) as db:
+        audit = db.execute("SELECT status FROM audits WHERE id = ?", ("expired-audit",)).fetchone()
+        queue = db.execute("SELECT status, cancel_requested FROM audit_queue WHERE audit_id = ?", ("expired-audit",)).fetchone()
+    assert audit["status"] == "cancelled"
+    assert queue["status"] == "failed"
+    assert queue["cancel_requested"] == 1
