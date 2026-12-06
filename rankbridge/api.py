@@ -5,17 +5,20 @@ Tenant keys are scoped to one organization and are enforced on every project/aud
 resource route. Optional self-hosted OIDC browser login is available when explicitly configured; public SaaS deployment is not included.
 """
 import asyncio
+import hashlib
 import hmac
 import json
 import math
 import os
 import sqlite3
+import secrets
 import time
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -2554,6 +2557,22 @@ def _initialize_database(db_path: str) -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_audit_progress_events_audit_id
                 ON audit_progress_events(audit_id, id ASC);
+            CREATE TABLE IF NOT EXISTS domain_verifications (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                organization_id TEXT,
+                hostname TEXT NOT NULL,
+                origin TEXT NOT NULL,
+                verification_path TEXT NOT NULL,
+                token_hash TEXT NOT NULL,
+                method TEXT NOT NULL CHECK(method IN ('https_file')),
+                status TEXT NOT NULL CHECK(status IN ('pending', 'verified', 'expired')),
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                verified_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_domain_verifications_project
+                ON domain_verifications(project_id, created_at DESC);
         """)
         queue_columns = {row["name"] for row in db.execute("PRAGMA table_info(audit_queue)")}
         if "cancel_requested" not in queue_columns:
@@ -2843,6 +2862,181 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         if row is None:
             raise HTTPException(status_code=404, detail="Project not found.")
         return ProjectRead(**dict(row))
+
+    @app.post("/v1/projects/{project_id}/domain-verifications", status_code=201, dependencies=auth)
+    def create_domain_verification(
+        project_id: str, principal: RequestPrincipal = Depends(authenticate),
+    ):
+        """Create a one-time HTTPS file challenge for the project's exact hostname."""
+        require_scope(principal, "projects:write")
+        clause, params = project_filter(principal)
+        with _connect(db_path) as db:
+            project = db.execute(
+                "SELECT id, base_url, organization_id FROM projects WHERE id = ?" + clause,
+                (project_id, *params),
+            ).fetchone()
+            if project is None:
+                raise HTTPException(status_code=404, detail="Project not found.")
+            parsed = urlsplit(project["base_url"])
+            if parsed.scheme != "https" or not parsed.hostname:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Domain verification requires the project URL to use HTTPS.",
+                )
+            hostname = parsed.hostname.rstrip(".").lower()
+            origin = f"{parsed.scheme}://{parsed.netloc}"
+            verification_id = str(uuid.uuid4())
+            token = secrets.token_urlsafe(32)
+            verification_path = (
+                "/.well-known/rankbridge-verification/" + verification_id + ".txt"
+            )
+            now = datetime.now(timezone.utc)
+            expires_at = (now + timedelta(hours=24)).isoformat()
+            db.execute(
+                """UPDATE domain_verifications SET status = 'expired'
+                   WHERE project_id = ? AND status = 'pending'""",
+                (project_id,),
+            )
+            db.execute(
+                """INSERT INTO domain_verifications
+                   (id, project_id, organization_id, hostname, origin, verification_path,
+                    token_hash, method, status, created_at, expires_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 'https_file', 'pending', ?, ?)""",
+                (
+                    verification_id, project_id, project["organization_id"],
+                    hostname, origin, verification_path,
+                    hashlib.sha256(token.encode("utf-8")).hexdigest(),
+                    now.isoformat(), expires_at,
+                ),
+            )
+            record_tenant_event(
+                db, principal, action="project.domain_verification.created",
+                resource_type="project", resource_id=project_id,
+                metadata={"hostname": hostname, "method": "https_file"},
+            )
+        return {
+            "id": verification_id,
+            "project_id": project_id,
+            "hostname": hostname,
+            "method": "https_file",
+            "status": "pending",
+            "file_path": verification_path,
+            "verification_token": token,
+            "expires_at": expires_at,
+            "instructions": (
+                "Create the exact file at the supplied path on this HTTPS host. "
+                "Its UTF-8 contents must be the verification token with no other text. "
+                "Then call the verify endpoint. The token is shown only once."
+            ),
+        }
+
+    @app.get("/v1/projects/{project_id}/domain-verifications", dependencies=auth)
+    def list_domain_verifications(
+        project_id: str, principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_scope(principal, "projects:read")
+        clause, params = project_filter(principal)
+        with _connect(db_path) as db:
+            project = db.execute(
+                "SELECT 1 FROM projects WHERE id = ?" + clause,
+                (project_id, *params),
+            ).fetchone()
+            if project is None:
+                raise HTTPException(status_code=404, detail="Project not found.")
+            rows = db.execute(
+                """SELECT id, hostname, method, status, created_at, expires_at, verified_at
+                   FROM domain_verifications WHERE project_id = ?
+                   ORDER BY created_at DESC""",
+                (project_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    @app.post(
+        "/v1/projects/{project_id}/domain-verifications/{verification_id}/verify",
+        dependencies=auth,
+    )
+    def verify_project_domain(
+        project_id: str, verification_id: str,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        """Verify the HTTPS challenge file without following redirects."""
+        require_scope(principal, "projects:write")
+        with _connect(db_path) as db:
+            row = db.execute(
+                """SELECT v.* FROM domain_verifications v
+                   JOIN projects p ON p.id = v.project_id
+                   WHERE v.id = ? AND v.project_id = ?""" +
+                (" AND p.organization_id = ?" if not principal.operator else ""),
+                (verification_id, project_id, *((principal.organization_id,) if not principal.operator else ())),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Domain verification not found.")
+        if row["status"] == "verified":
+            return {
+                "id": verification_id, "project_id": project_id,
+                "hostname": row["hostname"], "status": "verified",
+                "verified_at": row["verified_at"],
+            }
+        if row["status"] != "pending":
+            raise HTTPException(status_code=410, detail="Domain verification challenge is no longer active.")
+        now = datetime.now(timezone.utc)
+        if datetime.fromisoformat(row["expires_at"]) <= now:
+            with _connect(db_path) as db:
+                db.execute(
+                    "UPDATE domain_verifications SET status = 'expired' WHERE id = ?",
+                    (verification_id,),
+                )
+            raise HTTPException(status_code=410, detail="Domain verification challenge expired. Create a new challenge.")
+        verification_url = row["origin"] + row["verification_path"]
+        try:
+            validate_public_url(verification_url)
+            import httpx
+            with httpx.stream(
+                "GET", verification_url,
+                headers={"Accept": "text/plain", "User-Agent": "RankBridgeAI/0.2"},
+                timeout=8.0,
+                follow_redirects=False,
+            ) as response:
+                content = bytearray()
+                if response.status_code == 200:
+                    for chunk in response.iter_bytes():
+                        content.extend(chunk)
+                        if len(content) > 512:
+                            break
+                response_status = response.status_code
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail="Could not fetch the HTTPS verification file from the project host.",
+            ) from exc
+        if response_status != 200 or len(content) > 512:
+            raise HTTPException(
+                status_code=409,
+                detail="Verification file was not found or exceeded the 512-byte limit.",
+            )
+        actual_hash = hashlib.sha256(bytes(content).strip()).hexdigest()
+        if not hmac.compare_digest(actual_hash, row["token_hash"]):
+            raise HTTPException(
+                status_code=409,
+                detail="Verification file contents do not match the challenge token.",
+            )
+        verified_at = now.isoformat()
+        with _connect(db_path) as db:
+            db.execute(
+                """UPDATE domain_verifications SET status = 'verified', verified_at = ?
+                   WHERE id = ? AND status = 'pending'""",
+                (verified_at, verification_id),
+            )
+            record_tenant_event(
+                db, principal, action="project.domain_verification.verified",
+                resource_type="project", resource_id=project_id,
+                metadata={"hostname": row["hostname"], "method": row["method"]},
+            )
+        return {
+            "id": verification_id, "project_id": project_id,
+            "hostname": row["hostname"], "status": "verified",
+            "verified_at": verified_at,
+        }
 
     @app.get("/v1/projects/{project_id}/audits", response_model=list[AuditRead], dependencies=auth)
     def list_project_audits(

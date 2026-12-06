@@ -502,6 +502,72 @@
     }
   }
 
+  async function startDomainVerification(project, button, card) {
+    button.disabled = true;
+    button.textContent = "Creating challenge…";
+    try {
+      const challenge = await request(
+        "/v1/projects/" + encodeURIComponent(project.id) + "/domain-verifications",
+        {method: "POST"}
+      );
+      const panel = node("section", "domain-verification-panel");
+      panel.append(node("h4", "", "Verify " + challenge.hostname));
+      panel.append(node("p", "muted",
+        "Upload a plain-text file at this exact path on your HTTPS website:"));
+      const path = node("code", "domain-verification-path", challenge.file_path);
+      panel.append(path);
+      panel.append(node("p", "muted",
+        "The file contents must be exactly this one-time token (a trailing newline is okay):"));
+      const token = node("code", "domain-verification-token", challenge.verification_token);
+      panel.append(token);
+      const controls = node("div", "card-actions");
+      const copy = node("button", "button-secondary", "Copy token");
+      copy.type = "button";
+      copy.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(challenge.verification_token);
+          copy.textContent = "Copied";
+        } catch (_) {
+          copy.textContent = "Copy unavailable — select the token";
+        }
+      });
+      const verify = node("button", "primary-small", "I've uploaded the file — verify");
+      verify.type = "button";
+      const status = node("p", "message", "Challenge expires " +
+        new Date(challenge.expires_at).toLocaleString() + ".");
+      verify.addEventListener("click", async () => {
+        verify.disabled = true;
+        status.textContent = "Checking the HTTPS file…";
+        try {
+          const result = await request(
+            "/v1/projects/" + encodeURIComponent(project.id) +
+              "/domain-verifications/" + encodeURIComponent(challenge.id) + "/verify",
+            {method: "POST"}
+          );
+          status.textContent = "Verified: " + result.hostname;
+          status.classList.remove("error");
+          token.textContent = "Verification complete";
+          copy.disabled = true;
+          verify.textContent = "Verified";
+        } catch (error) {
+          status.textContent = error.message;
+          status.classList.add("error");
+          verify.disabled = false;
+        }
+      });
+      controls.append(copy, verify);
+      panel.append(controls, status);
+      const existing = card.querySelector(".domain-verification-panel");
+      if (existing) existing.remove();
+      card.append(panel);
+    } catch (error) {
+      showMessage("#project-message", error.message, true);
+    } finally {
+      button.disabled = false;
+      button.textContent = "Verify domain";
+    }
+  }
+
   async function loadProjects() {
     const projects = await request("/v1/projects");
     projectsRoot.replaceChildren();
@@ -521,7 +587,11 @@
       const history = node("button", "button-secondary", "View history");
       history.type = "button";
       history.addEventListener("click", () => loadHistory(project));
-      actions.append(run, history);
+      const verifyDomain = node("button", "button-secondary", "Verify domain");
+      verifyDomain.type = "button";
+      verifyDomain.addEventListener("click", () =>
+        startDomainVerification(project, verifyDomain, card));
+      actions.append(run, history, verifyDomain);
       card.append(actions);
       projectsRoot.append(card);
     });

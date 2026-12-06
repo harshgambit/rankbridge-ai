@@ -75,7 +75,8 @@ encryption, consent, rate limits and integration tests using mocked providers.
   secure browser sessions, CSRF defenses and logout.
 - [ ] Replace the privileged operator-key model for hosted deployments.
 - [ ] Invitations and team management.
-- [ ] Domain verification via DNS TXT and/or controlled file token.
+- [x] Exact-host project ownership verification via one-time HTTPS well-known file challenge.
+- [ ] DNS TXT verification as an alternative method.
 - [ ] Quotas, abuse controls, backups and deletion/export workflows.
 
 **Security boundary:** the configured operator key remains a privileged
