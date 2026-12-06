@@ -322,6 +322,13 @@ def test_default_audit_worker_streams_crawl_progress_into_durable_state(tmp_path
     assert progress["pages_crawled"] == 3
     assert progress["pages_skipped"] == 1
     assert progress["pages_discovered"] == 3
+    with api._connect(path) as db:
+        events = db.execute(
+            "SELECT stage FROM audit_progress_events WHERE audit_id = 'worker-audit' ORDER BY id"
+        ).fetchall()
+    assert [row["stage"] for row in events] == [
+        "queued", "starting", "crawling", "analyzing", "completed"
+    ]
 
 
 
