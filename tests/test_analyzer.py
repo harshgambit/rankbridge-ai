@@ -191,3 +191,24 @@ def test_jsonld_custom_context_is_not_rejected_as_invalid():
     page = analyze_page("https://example.com/", 200, html)
     assert "JSONLD_INVALID" not in {f.code for f in page.findings}
     assert "JSONLD_CONTEXT_UNRECOGNIZED" in {f.code for f in page.findings}
+
+
+def test_x_robots_tag_user_agent_specific_noindex_is_detected():
+    page = analyze_page(
+        "https://example.com/",
+        200,
+        '<html><head><title>Page</title></head><body><main><h1>Page</h1></main></body></html>',
+        {"X-Robots-Tag": "googlebot: noindex, nofollow"},
+    )
+    assert page.noindex_detected is True
+    assert "X_ROBOTS_NOINDEX" in {finding.code for finding in page.findings}
+
+
+def test_robots_none_directive_is_treated_as_noindex():
+    page = analyze_page(
+        "https://example.com/",
+        200,
+        '<html><head><title>Page</title><meta name="robots" content="none"></head><body><main><h1>Page</h1></main></body></html>',
+    )
+    assert page.noindex_detected is True
+    assert "META_NOINDEX" in {finding.code for finding in page.findings}
