@@ -215,3 +215,70 @@ def test_wordpress_rejects_write_capable_account_before_storing_password(tmp_pat
             "SELECT 1 FROM wordpress_connections WHERE organization_id = ?",
             (organization_id,),
         ).fetchone() is None
+
+
+def test_wordpress_write_mode_requires_restricted_edit_capabilities(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    _, session, cookies = browser_identity(client, "wp-restricted-writer")
+    monkeypatch.setattr(
+        httpx, "get",
+        lambda url, **kwargs: SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {
+                "id": 77, "name": "Restricted Editor", "roles": ["custom_seo_editor"],
+                "capabilities": {
+                    "read": True, "edit_posts": True,
+                    "edit_published_posts": True, "publish_posts": True,
+                },
+            },
+        ),
+    )
+    response = client.post(
+        "/v1/integrations/wordpress/connect",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={
+            "site_url": "https://example.com",
+            "username": "restricted-editor",
+            "application_password": "restrictededitorpasswordlong",
+            "allow_writes": True,
+        },
+    )
+    assert response.status_code == 201
+    assert response.json()["write_enabled"] is True
+    assert response.json()["write_capable"] is True
+
+
+def test_wordpress_write_mode_rejects_administrator_capabilities(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    organization_id, session, cookies = browser_identity(client, "wp-admin-write-rejected")
+    monkeypatch.setattr(
+        httpx, "get",
+        lambda url, **kwargs: SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {
+                "id": 99, "name": "Administrator", "roles": ["administrator"],
+                "capabilities": {
+                    "read": True, "edit_posts": True, "edit_published_posts": True,
+                    "manage_options": True,
+                },
+            },
+        ),
+    )
+    response = client.post(
+        "/v1/integrations/wordpress/connect",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={
+            "site_url": "https://example.com",
+            "username": "administrator",
+            "application_password": "adminapplicationpasswordlong",
+            "allow_writes": True,
+        },
+    )
+    assert response.status_code == 422
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            "SELECT 1 FROM wordpress_connections WHERE organization_id = ?",
+            (organization_id,),
+        ).fetchone() is None
