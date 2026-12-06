@@ -108,6 +108,11 @@ $env:RANKBRIDGE_DATABASE_PATH = "D:\\rankbridge-data\\rankbridge.sqlite3"
 uvicorn rankbridge.api:app --host 127.0.0.1 --port 8000
 ```
 
+
+### Browser dashboard
+
+Open `http://127.0.0.1:8000/dashboard` after starting the API. Enter the configured API key to connect, create projects, start audits, and inspect report history. The key is held in page memory only and is not written to local storage. The dashboard is intentionally served by the same-origin API and does not require a separate Node.js build.
+
 The API provides:
 - `GET /health` — public health check
 - `POST /v1/projects` and `GET /v1/projects` — create/list projects
