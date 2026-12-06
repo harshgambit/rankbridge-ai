@@ -95,6 +95,20 @@ def initialize_wordpress_schema(db: sqlite3.Connection) -> None:
             updated_at TEXT NOT NULL
         );
     """)
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS wordpress_post_locks (
+            organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+            site_url TEXT NOT NULL,
+            post_id INTEGER NOT NULL,
+            lock_token TEXT NOT NULL,
+            status TEXT NOT NULL CHECK(status IN ('active', 'needs_reconciliation')),
+            lease_expires_at TEXT,
+            reason TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (organization_id, site_url, post_id)
+        );
+    """)
     columns = {row["name"] for row in db.execute("PRAGMA table_info(wordpress_connections)")}
     if "write_enabled" not in columns:
         db.execute("ALTER TABLE wordpress_connections ADD COLUMN write_enabled INTEGER NOT NULL DEFAULT 0")
@@ -200,4 +214,97 @@ def disconnect_wordpress(db: sqlite3.Connection, *, organization_id: str) -> boo
             "DELETE FROM wordpress_connections WHERE organization_id = ?",
             (organization_id,),
         )
+    return cursor.rowcount == 1
+
+
+
+def acquire_wordpress_post_lock(
+    db: sqlite3.Connection, *, organization_id: str, site_url: str,
+    post_id: int, lock_token: str, now: str, lease_expires_at: str,
+) -> str:
+    """Acquire a per-post write lock, returning acquired/in_progress/reconciliation."""
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        row = db.execute(
+            """SELECT lock_token, status, lease_expires_at
+               FROM wordpress_post_locks
+               WHERE organization_id = ? AND site_url = ? AND post_id = ?""",
+            (organization_id, site_url, post_id),
+        ).fetchone()
+        if row is not None and row["status"] == "needs_reconciliation":
+            db.commit()
+            return "needs_reconciliation"
+        if row is not None and row["lease_expires_at"] and row["lease_expires_at"] > now:
+            db.commit()
+            return "in_progress"
+        if row is not None:
+            unresolved = db.execute(
+                """SELECT 1 FROM wordpress_draft_executions e
+                   JOIN wordpress_drafts d ON d.id = e.draft_id
+                   WHERE e.organization_id = ? AND d.site_url = ? AND e.post_id = ?
+                     AND e.status IN ('applying', 'rolling_back', 'needs_reconciliation')
+                   LIMIT 1""",
+                (organization_id, site_url, post_id),
+            ).fetchone()
+            if unresolved is not None:
+                db.execute(
+                    """UPDATE wordpress_post_locks
+                       SET status = 'needs_reconciliation', lease_expires_at = NULL,
+                           reason = 'A previous WordPress write ended before reconciliation.',
+                           updated_at = ?
+                       WHERE organization_id = ? AND site_url = ? AND post_id = ?""",
+                    (now, organization_id, site_url, post_id),
+                )
+                db.commit()
+                return "needs_reconciliation"
+            db.execute(
+                """UPDATE wordpress_post_locks
+                   SET lock_token = ?, status = 'active', lease_expires_at = ?,
+                       reason = NULL, updated_at = ?
+                   WHERE organization_id = ? AND site_url = ? AND post_id = ?""",
+                (lock_token, lease_expires_at, now, organization_id, site_url, post_id),
+            )
+        else:
+            db.execute(
+                """INSERT INTO wordpress_post_locks
+                   (organization_id, site_url, post_id, lock_token, status,
+                    lease_expires_at, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, 'active', ?, ?, ?)""",
+                (organization_id, site_url, post_id, lock_token,
+                 lease_expires_at, now, now),
+            )
+        db.commit()
+        return "acquired"
+    except Exception:
+        db.rollback()
+        raise
+
+
+def release_wordpress_post_lock(
+    db: sqlite3.Connection, *, organization_id: str, site_url: str,
+    post_id: int, lock_token: str,
+) -> bool:
+    cursor = db.execute(
+        """DELETE FROM wordpress_post_locks
+           WHERE organization_id = ? AND site_url = ? AND post_id = ?
+             AND lock_token = ? AND status = 'active'""",
+        (organization_id, site_url, post_id, lock_token),
+    )
+    db.commit()
+    return cursor.rowcount == 1
+
+
+def mark_wordpress_post_lock_needs_reconciliation(
+    db: sqlite3.Connection, *, organization_id: str, site_url: str,
+    post_id: int, lock_token: str, reason: str, now: str,
+) -> bool:
+    cursor = db.execute(
+        """UPDATE wordpress_post_locks
+           SET status = 'needs_reconciliation', lease_expires_at = NULL,
+               reason = ?, updated_at = ?
+           WHERE organization_id = ? AND site_url = ? AND post_id = ?
+             AND lock_token = ?""",
+        (reason[:300], now, organization_id, site_url, post_id, lock_token),
+    )
+    db.commit()
     return cursor.rowcount == 1

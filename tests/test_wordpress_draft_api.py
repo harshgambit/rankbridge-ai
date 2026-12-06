@@ -384,6 +384,10 @@ def test_approved_wordpress_draft_apply_and_rollback_are_explicit_and_verified(t
     )
     assert applied.status_code == 200
     assert applied.json()["execution_status"] == "applied"
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM wordpress_post_locks WHERE post_id = 7"
+        ).fetchone()[0] == 0
     assert post_state["title"] == "Approved factual title"
     assert post_state["excerpt"] == "Approved concise excerpt."
     assert post_state["content"] == "Content remains untouched."
@@ -401,6 +405,10 @@ def test_approved_wordpress_draft_apply_and_rollback_are_explicit_and_verified(t
     )
     assert rolled_back.status_code == 200
     assert rolled_back.json()["execution_status"] == "rolled_back"
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM wordpress_post_locks WHERE post_id = 7"
+        ).fetchone()[0] == 0
     assert post_state["title"] == "Original title"
     assert post_state["excerpt"] == "Original excerpt"
     assert post_state["content"] == "Content remains untouched."
@@ -578,3 +586,39 @@ def test_wordpress_apply_requires_verified_project_domain(tmp_path, monkeypatch)
     )
     assert apply.status_code == 403
     assert "Verify this project's exact WordPress hostname" in apply.json()["detail"]
+
+
+
+def test_wordpress_post_lock_requires_explicit_manual_resolution(tmp_path, monkeypatch):
+    client = setup_client(tmp_path, monkeypatch)
+    organization_id, session, cookies = identity(
+        client, "wp-lock-manual-resolution", write_enabled=True,
+    )
+    with api._connect(client.app.state.database_path) as db:
+        db.execute(
+            """INSERT INTO wordpress_post_locks
+               (organization_id, site_url, post_id, lock_token, status,
+                lease_expires_at, reason, created_at, updated_at)
+               VALUES (?, 'https://example.com', 7, 'stuck-lock',
+                       'needs_reconciliation', NULL, 'uncertain update',
+                       '2026-12-01T00:00:00+00:00', '2026-12-01T00:00:00+00:00')""",
+            (organization_id,),
+        )
+    response = client.post(
+        "/v1/integrations/wordpress/posts/7/resolve-lock",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"confirm_manual_review": True, "comment": "Inspected live post manually."},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "resolved"
+    with api._connect(client.app.state.database_path) as db:
+        remaining = db.execute(
+            "SELECT COUNT(*) FROM wordpress_post_locks WHERE post_id = 7"
+        ).fetchone()[0]
+        event = db.execute(
+            """SELECT action FROM tenant_audit_events
+               WHERE action = 'integration.wordpress.post_lock.manually_resolved'"""
+        ).fetchone()
+    assert remaining == 0
+    assert event["action"] == "integration.wordpress.post_lock.manually_resolved"

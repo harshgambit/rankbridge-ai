@@ -278,9 +278,56 @@
         });
         actions.append(rollbackButton);
       }
-      if (["applying", "rolling_back", "needs_reconciliation"].includes(draft.execution_status)) {
+      if (["applying", "rolling_back"].includes(draft.execution_status) ||
+          (draft.execution_status === "needs_reconciliation" &&
+           draft.post_lock_status === "needs_reconciliation")) {
         card.append(node("p", "visibility-warning",
-          "The WordPress operation could not be verified. Inspect the post manually before taking further action."));
+          draft.post_lock_reason ||
+          "The WordPress operation could not be verified. Inspect the live post manually."));
+      }
+      if (wordpressWriteEnabled && draft.execution_status === "needs_reconciliation" &&
+          draft.post_lock_status === "needs_reconciliation") {
+        const resolution = node("div", "wordpress-lock-resolution");
+        resolution.append(node("p", "muted",
+          "After checking the live WordPress post and confirming its actual title and excerpt, add a short note to clear the safety lock."));
+        const comment = node("textarea", "wordpress-lock-comment");
+        comment.rows = 2;
+        comment.maxLength = 500;
+        comment.placeholder = "Describe the manual inspection (at least 5 characters)…";
+        const resolveButton = node("button", "button-secondary", "I inspected the post — resolve lock");
+        resolveButton.type = "button";
+        resolveButton.addEventListener("click", async () => {
+          if (comment.value.trim().length < 5) {
+            showMessage("#wordpress-message", "Add a short manual inspection note first.", true);
+            return;
+          }
+          if (!window.confirm("Have you manually inspected the live WordPress post and confirmed its current state?")) return;
+          resolveButton.disabled = true;
+          try {
+            await request(
+              "/v1/integrations/wordpress/posts/" + encodeURIComponent(draft.post_id) + "/resolve-lock",
+              {
+                method: "POST",
+                body: JSON.stringify({
+                  confirm_manual_review: true,
+                  comment: comment.value.trim()
+                })
+              }
+            );
+            await loadWordPressDrafts();
+            showMessage("#wordpress-message",
+              "Safety lock cleared. Create a fresh draft before making another update.");
+          } catch (error) {
+            showMessage("#wordpress-message", error.message, true);
+            resolveButton.disabled = false;
+          }
+        });
+        resolution.append(comment, resolveButton);
+        card.append(resolution);
+      } else if (draft.execution_status === "needs_reconciliation" &&
+                 !draft.post_lock_status) {
+        card.append(node("p", "muted",
+          "This operation was manually reconciled. Create a fresh draft for any further update."));
       }
       ["approved", "rejected"].forEach((decision) => {
         const button = node("button", "button-secondary",

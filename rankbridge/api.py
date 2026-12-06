@@ -2196,6 +2196,27 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             raise HTTPException(status_code=409, detail="Draft site does not match the active WordPress connection.")
         if execution is not None:
             raise HTTPException(status_code=409, detail="This draft already has an execution record; create a new draft for another attempt.")
+        from .wordpress import (
+            acquire_wordpress_post_lock, release_wordpress_post_lock,
+            mark_wordpress_post_lock_needs_reconciliation,
+        )
+        lock_token = str(uuid.uuid4())
+        lock_now = _now()
+        lock_expiry = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+        with _connect(db_path) as db:
+            lock_result = acquire_wordpress_post_lock(
+                db, organization_id=principal.organization_id,
+                site_url=connection.site_url, post_id=draft["post_id"],
+                lock_token=lock_token, now=lock_now,
+                lease_expires_at=lock_expiry,
+            )
+        if lock_result != "acquired":
+            detail = (
+                "This WordPress post needs manual reconciliation before another RankBridge write."
+                if lock_result == "needs_reconciliation"
+                else "Another RankBridge write is already in progress for this WordPress post."
+            )
+            raise HTTPException(status_code=409, detail=detail)
         try:
             _verify_wordpress_write_capabilities(connection)
             post, current_title, current_excerpt = _read_wordpress_post_for_write(
@@ -2436,6 +2457,19 @@ class WordPressDraftRequest(BaseModel):
 
 class WordPressExecutionConfirmation(BaseModel):
     confirm: bool = False
+
+class WordPressLockResolution(BaseModel):
+    confirm_manual_review: bool = False
+    comment: str = Field(min_length=5, max_length=500)
+
+    @field_validator("comment")
+    @classmethod
+    def normalize_comment(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("A manual review comment is required.")
+        return normalized
+
 
 
 class WordPressDraftDecision(BaseModel):
@@ -4851,10 +4885,31 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         if limit < 1 or limit > 100 or offset < 0:
             raise HTTPException(status_code=422, detail="limit must be 1-100 and offset must be non-negative.")
         with _connect(db_path) as db:
+            now = _now()
+            db.execute(
+                """UPDATE wordpress_post_locks AS l
+                   SET status = 'needs_reconciliation', lease_expires_at = NULL,
+                       reason = 'A previous WordPress write ended before reconciliation.',
+                       updated_at = ?
+                   WHERE l.organization_id = ? AND l.status = 'active'
+                     AND l.lease_expires_at < ?
+                     AND EXISTS (
+                       SELECT 1 FROM wordpress_draft_executions e
+                       JOIN wordpress_drafts d ON d.id = e.draft_id
+                       WHERE e.organization_id = l.organization_id
+                         AND d.site_url = l.site_url AND e.post_id = l.post_id
+                         AND e.status IN ('applying', 'rolling_back', 'needs_reconciliation')
+                     )""",
+                (now, principal.organization_id, now),
+            )
             rows = db.execute(
-                """SELECT d.*, COALESCE(e.status, 'not_implemented') AS execution_status
+                """SELECT d.*, COALESCE(e.status, 'not_implemented') AS execution_status,
+                          l.status AS post_lock_status, l.reason AS post_lock_reason
                    FROM wordpress_drafts d
                    LEFT JOIN wordpress_draft_executions e ON e.draft_id = d.id
+                   LEFT JOIN wordpress_post_locks l
+                     ON l.organization_id = d.organization_id
+                    AND l.site_url = d.site_url AND l.post_id = d.post_id
                    WHERE d.organization_id = ?
                    ORDER BY d.created_at DESC, d.id DESC LIMIT ? OFFSET ?""",
                 (principal.organization_id, limit, offset),
@@ -4873,6 +4928,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 "provider_model": row["provider_model"], "decision": row["decision"],
                 "decision_comment": row["decision_comment"], "created_at": row["created_at"],
                 "execution_status": row["execution_status"],
+                "post_lock_status": row["post_lock_status"],
+                "post_lock_reason": row["post_lock_reason"],
             }
             for row in rows
         ]
@@ -5002,7 +5059,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         if not connection.write_enabled:
             raise HTTPException(status_code=403, detail="WordPress write mode is not enabled for this connection.")
         if not wordpress_staging_write_allowed(connection.site_url):
-            raise HTTPException(status_code=403, detail="WordPress rollback is blocked because this host is not in RANKBRIDGE_WORDPRESS_STAGING_HOSTS.")
+            raise HTTPException(status_code=403, detail="WordPress writes are blocked because this host is not in RANKBRIDGE_WORDPRESS_STAGING_HOSTS.")
         if draft is None:
             raise HTTPException(status_code=404, detail="WordPress draft not found.")
         if draft["decision"] != "approved":
@@ -5031,6 +5088,27 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             )
         if execution is not None:
             raise HTTPException(status_code=409, detail="This draft already has an execution record; create a new draft for another attempt.")
+        from .wordpress import (
+            acquire_wordpress_post_lock, release_wordpress_post_lock,
+            mark_wordpress_post_lock_needs_reconciliation,
+        )
+        lock_token = str(uuid.uuid4())
+        lock_now = _now()
+        lock_expiry = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+        with _connect(db_path) as db:
+            lock_result = acquire_wordpress_post_lock(
+                db, organization_id=principal.organization_id,
+                site_url=connection.site_url, post_id=draft["post_id"],
+                lock_token=lock_token, now=lock_now,
+                lease_expires_at=lock_expiry,
+            )
+        if lock_result != "acquired":
+            detail = (
+                "This WordPress post needs manual reconciliation before another RankBridge write."
+                if lock_result == "needs_reconciliation"
+                else "Another RankBridge write is already in progress for this WordPress post."
+            )
+            raise HTTPException(status_code=409, detail=detail)
         try:
             _verify_wordpress_write_capabilities(connection)
             post, current_title, current_excerpt = _read_wordpress_post_for_write(
@@ -5043,8 +5121,20 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             if current_title != draft["current_title"] or current_excerpt != draft["current_excerpt"]:
                 raise HTTPException(status_code=409, detail="WordPress content changed since this draft was created. Generate a fresh draft.")
         except HTTPException:
+            with _connect(db_path) as db:
+                release_wordpress_post_lock(
+                    db, organization_id=principal.organization_id,
+                    site_url=connection.site_url, post_id=draft["post_id"],
+                    lock_token=lock_token,
+                )
             raise
         except Exception as exc:
+            with _connect(db_path) as db:
+                release_wordpress_post_lock(
+                    db, organization_id=principal.organization_id,
+                    site_url=connection.site_url, post_id=draft["post_id"],
+                    lock_token=lock_token,
+                )
             import httpx
             if isinstance(exc, httpx.HTTPError):
                 raise HTTPException(status_code=502, detail="Could not verify the current WordPress post before applying the draft.") from exc
@@ -5080,11 +5170,23 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     resource_type="wordpress_draft", resource_id=draft_id,
                     metadata={"post_id": draft["post_id"]},
                 )
+                release_wordpress_post_lock(
+                    db, organization_id=principal.organization_id,
+                    site_url=connection.site_url, post_id=draft["post_id"],
+                    lock_token=lock_token,
+                )
         except Exception as exc:
             with _connect(db_path) as db:
                 db.execute(
                     "UPDATE wordpress_draft_executions SET status = 'needs_reconciliation' WHERE draft_id = ?",
                     (draft_id,),
+                )
+                mark_wordpress_post_lock_needs_reconciliation(
+                    db, organization_id=principal.organization_id,
+                    site_url=connection.site_url, post_id=draft["post_id"],
+                    lock_token=lock_token,
+                    reason="WordPress update could not be verified; inspect the post manually.",
+                    now=_now(),
                 )
             raise HTTPException(
                 status_code=502,
@@ -5131,6 +5233,29 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             raise HTTPException(status_code=409, detail="Only a verified applied draft can be rolled back.")
         if execution["site_url"] != connection.site_url:
             raise HTTPException(status_code=409, detail="Reconnect to the original WordPress site before rollback.")
+        if not wordpress_staging_write_allowed(connection.site_url):
+            raise HTTPException(status_code=403, detail="WordPress rollback is blocked because this host is not in RANKBRIDGE_WORDPRESS_STAGING_HOSTS.")
+        from .wordpress import (
+            acquire_wordpress_post_lock, release_wordpress_post_lock,
+            mark_wordpress_post_lock_needs_reconciliation,
+        )
+        lock_token = str(uuid.uuid4())
+        lock_now = _now()
+        lock_expiry = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+        with _connect(db_path) as db:
+            lock_result = acquire_wordpress_post_lock(
+                db, organization_id=principal.organization_id,
+                site_url=connection.site_url, post_id=execution["post_id"],
+                lock_token=lock_token, now=lock_now,
+                lease_expires_at=lock_expiry,
+            )
+        if lock_result != "acquired":
+            detail = (
+                "This WordPress post needs manual reconciliation before another RankBridge write."
+                if lock_result == "needs_reconciliation"
+                else "Another RankBridge write is already in progress for this WordPress post."
+            )
+            raise HTTPException(status_code=409, detail=detail)
         try:
             _verify_wordpress_write_capabilities(connection)
             post, current_title, current_excerpt = _read_wordpress_post_for_write(
@@ -5146,8 +5271,20 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     detail="The WordPress post changed after RankBridge applied the draft. Rollback is blocked to avoid overwriting newer edits.",
                 )
         except HTTPException:
+            with _connect(db_path) as db:
+                release_wordpress_post_lock(
+                    db, organization_id=principal.organization_id,
+                    site_url=connection.site_url, post_id=execution["post_id"],
+                    lock_token=lock_token,
+                )
             raise
         except Exception as exc:
+            with _connect(db_path) as db:
+                release_wordpress_post_lock(
+                    db, organization_id=principal.organization_id,
+                    site_url=connection.site_url, post_id=execution["post_id"],
+                    lock_token=lock_token,
+                )
             raise HTTPException(status_code=502, detail="Could not verify the current WordPress post before rollback.") from exc
 
         with _connect(db_path) as db:
@@ -5178,11 +5315,23 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     resource_type="wordpress_draft", resource_id=draft_id,
                     metadata={"post_id": execution["post_id"]},
                 )
+                release_wordpress_post_lock(
+                    db, organization_id=principal.organization_id,
+                    site_url=connection.site_url, post_id=execution["post_id"],
+                    lock_token=lock_token,
+                )
         except Exception as exc:
             with _connect(db_path) as db:
                 db.execute(
                     "UPDATE wordpress_draft_executions SET status = 'needs_reconciliation' WHERE draft_id = ?",
                     (draft_id,),
+                )
+                mark_wordpress_post_lock_needs_reconciliation(
+                    db, organization_id=principal.organization_id,
+                    site_url=connection.site_url, post_id=execution["post_id"],
+                    lock_token=lock_token,
+                    reason="WordPress rollback could not be verified; inspect the post manually.",
+                    now=_now(),
                 )
             raise HTTPException(
                 status_code=502,
@@ -5193,6 +5342,70 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             "status": "rolled_back", "execution_status": "rolled_back",
             "restored": {"title": execution["before_title"], "excerpt": execution["before_excerpt"]},
             "rolled_back_at": rolled_back_at,
+        }
+
+    @app.post(
+        "/v1/integrations/wordpress/posts/{post_id}/resolve-lock",
+        dependencies=auth,
+    )
+    def resolve_wordpress_post_lock(
+        post_id: int, payload: WordPressLockResolution,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        """Clear a blocked post lock only after explicit manual inspection."""
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        if not payload.confirm_manual_review:
+            raise HTTPException(
+                status_code=400,
+                detail="Confirm that the WordPress post was manually inspected before resolving the lock.",
+            )
+        from .wordpress import get_wordpress_connection
+        connection = None
+        with _connect(db_path) as db:
+            connection = get_wordpress_connection(
+                db, organization_id=principal.organization_id,
+                encryption_key=wordpress_encryption_key(),
+            )
+        if connection is None:
+            raise HTTPException(status_code=404, detail="WordPress is not connected.")
+        if not connection.write_enabled:
+            raise HTTPException(status_code=403, detail="WordPress write mode is not enabled.")
+        with _connect(db_path) as db:
+            lock = db.execute(
+                """SELECT status, reason FROM wordpress_post_locks
+                   WHERE organization_id = ? AND site_url = ? AND post_id = ?""",
+                (principal.organization_id, connection.site_url, post_id),
+            ).fetchone()
+            if lock is None:
+                raise HTTPException(status_code=404, detail="No RankBridge write lock exists for this post.")
+            if lock["status"] != "needs_reconciliation":
+                raise HTTPException(
+                    status_code=409,
+                    detail="The post lock is not awaiting manual reconciliation.",
+                )
+            db.execute(
+                """UPDATE wordpress_draft_executions
+                   SET status = 'needs_reconciliation'
+                   WHERE organization_id = ? AND post_id = ?
+                     AND status IN ('applying', 'rolling_back')""",
+                (principal.organization_id, post_id),
+            )
+            db.execute(
+                """DELETE FROM wordpress_post_locks
+                   WHERE organization_id = ? AND site_url = ? AND post_id = ?
+                     AND status = 'needs_reconciliation'""",
+                (principal.organization_id, connection.site_url, post_id),
+            )
+            record_tenant_event(
+                db, principal, action="integration.wordpress.post_lock.manually_resolved",
+                resource_type="wordpress_post", resource_id=str(post_id),
+                metadata={"comment": payload.comment, "previous_reason": lock["reason"]},
+            )
+        return {
+            "post_id": post_id,
+            "status": "resolved",
+            "note": "RankBridge write lock cleared after manual review. Create a fresh draft before any new update.",
         }
 
     def oidc_settings():
