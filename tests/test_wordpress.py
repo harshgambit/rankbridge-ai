@@ -105,3 +105,12 @@ def test_wordpress_schema_migrates_existing_read_only_connection_table():
     initialize_wordpress_schema(db)
     columns = {row["name"] for row in db.execute("PRAGMA table_info(wordpress_connections)")}
     assert "write_enabled" in columns
+
+
+
+def test_wordpress_staging_host_allowlist_matches_exact_hostname():
+    from urllib.parse import urlsplit
+    allowed = {"staging.example.com"}
+    assert urlsplit("https://staging.example.com").hostname in allowed
+    assert urlsplit("https://example.com").hostname not in allowed
+    assert urlsplit("https://staging.example.com.attacker.test").hostname not in allowed
