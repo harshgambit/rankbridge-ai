@@ -6,17 +6,18 @@ resource route. Optional self-hosted OIDC browser login is available when explic
 """
 import hmac
 import json
+import math
 import os
 import sqlite3
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .audit import AuditOptions, audit_site
 from .browser_auth import initialize_browser_auth_schema
@@ -83,6 +84,32 @@ class VisibilityImport(BaseModel):
         return name
 
 
+class GSCAnalyticsSync(BaseModel):
+    site_url: str = Field(min_length=1, max_length=2048)
+    start_date: date
+    end_date: date
+    dimension: str = Field(default="query", pattern="^(query|page)$")
+    row_limit: int = Field(default=1000, ge=1, le=25000)
+
+    @field_validator("site_url")
+    @classmethod
+    def normalize_site_url(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Search Console property is required.")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_date_range(self):
+        if self.end_date < self.start_date:
+            raise ValueError("end_date must be on or after start_date.")
+        if (self.end_date - self.start_date).days > 400:
+            raise ValueError("Date range cannot exceed 400 days.")
+        if self.end_date > datetime.now(timezone.utc).date():
+            raise ValueError("end_date cannot be in the future.")
+        return self
+
+
 class AuditRead(BaseModel):
     id: str
     project_id: str
@@ -129,6 +156,22 @@ def _initialize_database(db_path: str) -> None:
         initialize_tenant_schema(db)
         initialize_browser_auth_schema(db)
         initialize_gsc_schema(db)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS gsc_syncs (
+                id TEXT PRIMARY KEY,
+                organization_id TEXT NOT NULL,
+                site_url TEXT NOT NULL,
+                start_date TEXT NOT NULL,
+                end_date TEXT NOT NULL,
+                dimension TEXT NOT NULL,
+                report_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_gsc_syncs_org_created
+            ON gsc_syncs(organization_id, created_at DESC)
+        """)
         db.execute("""
             CREATE TABLE IF NOT EXISTS visibility_imports (
                 id TEXT PRIMARY KEY,
@@ -674,6 +717,168 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             return {"properties": properties}
         except Exception:
             raise HTTPException(status_code=502, detail="Could not retrieve Search Console properties from Google.")
+
+    @app.post("/v1/integrations/google-search-console/sync", status_code=201, dependencies=auth)
+    def gsc_sync(
+        payload: GSCAnalyticsSync,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        """Fetch one bounded Search Analytics snapshot for an owner-verified property."""
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        settings = gsc_settings()
+        from .google_search_console import (
+            GOOGLE_ANALYTICS_ENDPOINT, GOOGLE_SITES_ENDPOINT, get_gsc_refresh_token,
+        )
+        with _connect(db_path) as db:
+            refresh_token = get_gsc_refresh_token(
+                db, organization_id=principal.organization_id,
+                encryption_key=settings["encryption_key"],
+            )
+        if refresh_token is None:
+            raise HTTPException(status_code=404, detail="Google Search Console is not connected.")
+        import httpx
+        try:
+            refreshed = httpx.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "grant_type": "refresh_token",
+                    "refresh_token": refresh_token,
+                    "client_id": settings["client_id"],
+                    "client_secret": settings["client_secret"],
+                },
+                headers={"Accept": "application/json"},
+                timeout=10.0,
+                follow_redirects=False,
+            )
+            refreshed.raise_for_status()
+            access_token = refreshed.json().get("access_token")
+            if not isinstance(access_token, str) or not access_token:
+                raise ValueError("Google refresh response did not contain an access token.")
+            headers = {"Authorization": "Bearer " + access_token, "Accept": "application/json"}
+            sites_response = httpx.get(
+                GOOGLE_SITES_ENDPOINT, headers=headers, timeout=10.0, follow_redirects=False,
+            )
+            sites_response.raise_for_status()
+            sites = sites_response.json().get("siteEntry", [])
+            property_entry = next(
+                (item for item in sites if isinstance(item, dict)
+                 and item.get("siteUrl") == payload.site_url),
+                None,
+            )
+            if property_entry is None:
+                raise HTTPException(status_code=403, detail="This Google account cannot access the selected property.")
+            if property_entry.get("permissionLevel") != "siteOwner":
+                raise HTTPException(status_code=403, detail="Search Console sync requires owner-level property access.")
+            from urllib.parse import quote
+            query_url = GOOGLE_ANALYTICS_ENDPOINT + "/" + quote(payload.site_url, safe="") + "/searchAnalytics/query"
+            query_response = httpx.post(
+                query_url,
+                headers=headers,
+                json={
+                    "startDate": payload.start_date.isoformat(),
+                    "endDate": payload.end_date.isoformat(),
+                    "dimensions": ["date", payload.dimension],
+                    "rowLimit": payload.row_limit,
+                    "dataState": "final",
+                },
+                timeout=20.0,
+                follow_redirects=False,
+            )
+            query_response.raise_for_status()
+            raw_rows = query_response.json().get("rows", [])
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=502, detail="Google Search Analytics request failed.")
+        rows = []
+        clicks = impressions = weighted_position = 0.0
+        for item in raw_rows:
+            keys = item.get("keys", []) if isinstance(item, dict) else []
+            if len(keys) != 2:
+                continue
+            try:
+                row_clicks = float(item.get("clicks", 0))
+                row_impressions = float(item.get("impressions", 0))
+                position = float(item.get("position", 0))
+                ctr = float(item.get("ctr", 0))
+            except (TypeError, ValueError):
+                continue
+            if not all(math.isfinite(value) and value >= 0 for value in (
+                row_clicks, row_impressions, position, ctr,
+            )):
+                continue
+            row = {
+                "date": str(keys[0]),
+                payload.dimension: str(keys[1]),
+                "clicks": row_clicks,
+                "impressions": row_impressions,
+                "ctr": min(1.0, ctr),
+                "position": position,
+            }
+            rows.append(row)
+            clicks += row_clicks
+            impressions += row_impressions
+            weighted_position += position * row_impressions
+        rows.sort(key=lambda item: (item["impressions"], item["clicks"]), reverse=True)
+        report = {
+            "source": "Google Search Console Search Analytics API",
+            "site_url": payload.site_url,
+            "start_date": payload.start_date.isoformat(),
+            "end_date": payload.end_date.isoformat(),
+            "dimension": payload.dimension,
+            "rows_returned": len(rows),
+            "row_limit": payload.row_limit,
+            "possibly_truncated": len(rows) >= payload.row_limit,
+            "clicks": clicks,
+            "impressions": impressions,
+            "ctr": clicks / impressions if impressions else 0.0,
+            "average_position": weighted_position / impressions if impressions else 0.0,
+            "rows": rows,
+        }
+        sync_id, created_at = str(uuid.uuid4()), _now()
+        with _connect(db_path) as db:
+            db.execute(
+                """INSERT INTO gsc_syncs
+                   (id, organization_id, site_url, start_date, end_date, dimension, report_json, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (sync_id, principal.organization_id, payload.site_url,
+                 payload.start_date.isoformat(), payload.end_date.isoformat(),
+                 payload.dimension, json.dumps(report, separators=(",", ":")), created_at),
+            )
+            record_tenant_event(
+                db, principal, action="integration.google_search_console.synced",
+                resource_type="gsc_sync", resource_id=sync_id,
+                metadata={"site_url": payload.site_url, "dimension": payload.dimension,
+                          "rows_returned": len(rows)},
+            )
+        return {"id": sync_id, "organization_id": principal.organization_id,
+                "created_at": created_at, "report": report}
+
+    @app.get("/v1/integrations/google-search-console/syncs", dependencies=auth)
+    def list_gsc_syncs(
+        limit: int = 25, offset: int = 0,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:read")
+        if limit < 1 or limit > 100 or offset < 0:
+            raise HTTPException(status_code=422, detail="limit must be 1-100 and offset must be non-negative.")
+        with _connect(db_path) as db:
+            rows = db.execute(
+                """SELECT id, organization_id, site_url, start_date, end_date,
+                          dimension, report_json, created_at
+                   FROM gsc_syncs WHERE organization_id = ?
+                   ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?""",
+                (principal.organization_id, limit, offset),
+            ).fetchall()
+        return [
+            {"id": row["id"], "organization_id": row["organization_id"],
+             "site_url": row["site_url"], "start_date": row["start_date"],
+             "end_date": row["end_date"], "dimension": row["dimension"],
+             "created_at": row["created_at"], "report": json.loads(row["report_json"])}
+            for row in rows
+        ]
 
     @app.delete("/v1/integrations/google-search-console", dependencies=auth)
     def gsc_disconnect(principal: RequestPrincipal = Depends(authenticate)):
