@@ -195,6 +195,26 @@
       root.append(table);
     }
     root.append(node("p", "muted", comparison.position_note || "Lower average position is better."));
+    const signals = comparison.review_signals || [];
+    root.append(node("h4", "", "Review signals"));
+    if (!signals.length) {
+      root.append(node("p", "empty-state", "No large changes crossed the review thresholds in this comparison."));
+    } else {
+      const signalList = node("div", "gsc-signal-list");
+      signals.forEach((signal) => {
+        const card = node("article", "gsc-signal " + (signal.severity || "info"));
+        const heading = node("div", "gsc-signal-heading");
+        heading.append(
+          node("span", "gsc-signal-severity", String(signal.severity || "info").toUpperCase()),
+          node("strong", "", signal[comparison.dimension] || "Search dimension")
+        );
+        card.append(heading, node("p", "", signal.message || signal.type));
+        signalList.append(card);
+      });
+      root.append(signalList);
+    }
+    root.append(node("p", "muted", comparison.review_signal_note ||
+      "Review signals are threshold-based prompts, not proof of a cause."));
   }
 
   async function loadGscSyncHistory() {
