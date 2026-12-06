@@ -58,7 +58,10 @@ def identity(client, subject, write_enabled=False):
     return organization_id, session, {"rb_session": token, "rb_csrf": session.csrf_token}
 
 
-def add_audit(client, organization_id, audit_id="wp-draft-audit", finding_url="https://example.com/seo-basics/"):
+def add_audit(
+    client, organization_id, audit_id="wp-draft-audit",
+    finding_url="https://example.com/seo-basics/", verified_domain=True,
+):
     report = AuditReport(
         target="https://example.com/",
         pages_crawled=1,
@@ -81,6 +84,19 @@ def add_audit(client, organization_id, audit_id="wp-draft-audit", finding_url="h
             (audit_id, project_id, "2026-12-01T00:00:00+00:00",
              "2026-12-01T00:01:00+00:00", report.model_dump_json()),
         )
+        if verified_domain:
+            db.execute(
+                """INSERT INTO domain_verifications
+                   (id, project_id, organization_id, hostname, origin, verification_path,
+                    token_hash, method, status, created_at, expires_at, verified_at)
+                   VALUES (?, ?, ?, 'example.com', 'https://example.com',
+                           '/.well-known/rankbridge-verification/test.txt',
+                           'test-hash', 'https_file', 'verified', ?, ?, ?)""",
+                (str(uuid.uuid4()), project_id, organization_id,
+                 "2026-12-01T00:00:00+00:00",
+                 "2026-12-02T00:00:00+00:00",
+                 "2026-12-01T00:00:00+00:00"),
+            )
 
 
 def test_wordpress_ai_draft_is_saved_and_decision_never_publishes(tmp_path, monkeypatch):
@@ -506,3 +522,59 @@ def test_wordpress_apply_requires_explicit_write_enabled_connection(tmp_path, mo
         json={"confirm": True},
     )
     assert response.status_code == 403
+
+
+
+def test_wordpress_apply_requires_verified_project_domain(tmp_path, monkeypatch):
+    client = setup_client(tmp_path, monkeypatch)
+    organization_id, session, cookies = identity(
+        client, "wp-write-domain-unverified", write_enabled=True,
+    )
+    add_audit(client, organization_id, verified_domain=False)
+
+    monkeypatch.setattr(
+        httpx, "stream",
+        lambda method, url, **kwargs: nullcontext(SimpleNamespace(
+            raise_for_status=lambda: None,
+            iter_bytes=lambda: [json.dumps({
+                "id": 7, "status": "publish", "link": "https://example.com/seo-basics/",
+                "title": {"rendered": "Original title"},
+                "excerpt": {"rendered": "Original excerpt"},
+                "content": {"rendered": "Content"},
+            }).encode("utf-8")],
+        )),
+    )
+    monkeypatch.setattr(
+        "rankbridge.wordpress_drafts.draft_wordpress_metadata",
+        lambda **kwargs: WordPressContentDraft(
+            proposed_title="A factual SEO title",
+            proposed_excerpt="A short factual excerpt for this published page.",
+            rationale="The wording uses facts already present on the page.",
+            based_on_finding_codes=["TITLE_MISSING"],
+            limitations=[],
+            provider_model="mock-model",
+        ),
+    )
+    created = client.post(
+        "/v1/integrations/wordpress/drafts",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"post_id": 7, "audit_id": "wp-draft-audit"},
+    )
+    assert created.status_code == 201
+    draft_id = created.json()["id"]
+    approved = client.post(
+        f"/v1/integrations/wordpress/drafts/{draft_id}/decision",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"decision": "approved"},
+    )
+    assert approved.status_code == 200
+    apply = client.post(
+        f"/v1/integrations/wordpress/drafts/{draft_id}/apply",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"confirm": True},
+    )
+    assert apply.status_code == 403
+    assert "Verify this project's exact WordPress hostname" in apply.json()["detail"]
