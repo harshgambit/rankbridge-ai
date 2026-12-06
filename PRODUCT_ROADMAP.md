@@ -106,7 +106,8 @@ remain required before public SaaS exposure.
   title/excerpt updates to published posts authored by the connected user.
 - [x] Before/after snapshots, post-update verification and guarded rollback.
 - [x] Side-by-side before/after review for WordPress title and excerpt drafts.
-- [ ] Staging-first validation and broader CMS adapters.
+- [x] Require an explicit exact-host allowlist for WordPress write mode, apply and rollback (staging-first guardrail).
+- [ ] Add staging post snapshot/conflict validation workflow and broader CMS adapters.
 - [ ] Support for pages and SEO-plugin metadata with scoped permissions.
 - [ ] High-risk canonical, robots, redirects, deletion and bulk content changes
   require elevated confirmation.
