@@ -115,6 +115,9 @@
         option.disabled = !property.is_owner;
         select.append(option);
       });
+      if (ownerProperties.length) {
+        select.value = ownerProperties[0].site_url;
+      }
       $("#gsc-connect-button").textContent = "Reconnect Google account";
       $("#gsc-connected").hidden = false;
       $("#gsc-connect-message").textContent = ownerProperties.length
