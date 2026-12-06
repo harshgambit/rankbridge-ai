@@ -1,4 +1,5 @@
 import json
+import secrets
 
 import httpx
 from fastapi.testclient import TestClient
@@ -11,7 +12,7 @@ from rankbridge.tenancy import create_organization
 
 
 API_KEY = "gsc-sync-test-key-with-at-least-24-chars"
-ENCRYPTION_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+ENCRYPTION_KEY = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
 
 
 def configured_client(tmp_path, monkeypatch):
