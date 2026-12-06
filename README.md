@@ -25,7 +25,7 @@ The audit writes `rankbridge-report.json` and `rankbridge-report.html`. The fixe
 - Bounded same-host crawling from the start URL and discovered sitemap URLs
 - HTTP response status
 - Missing or unusually long page titles
-- Missing meta descriptions and canonical links
+- Missing meta descriptions and canonical links\n- Invalid or cross-host canonical URL signals for manual review\n- Duplicate titles and meta descriptions across crawled pages
 - Missing H1 headings and basic heading structure
 - Images with missing or empty alt attributes
 - Internal links and main-content landmark presence
@@ -54,7 +54,7 @@ AEO heuristics are advisory, not a measure of whether an AI system will cite a p
 
 ## Project status
 
-Early MVP: Python CLI, crawler, sitemap seeding, deterministic audit engine, JSON/HTML reporting, preview-only fix planner, and initial tests. JavaScript rendering, authenticated API, hosted dashboard, CMS integrations, approved fix execution, historical monitoring, and MCP server are planned—not yet implemented.
+Early MVP: Python CLI, crawler, sitemap seeding, deterministic audit engine, JSON/HTML reporting, preview-only fix planner, site-wide duplicate metadata detection, canonical URL checks, and initial tests. JavaScript rendering, authenticated API, hosted dashboard, CMS integrations, approved fix execution, historical monitoring, and MCP server are planned—not yet implemented.
 
 ## Development
 
