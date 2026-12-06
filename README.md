@@ -502,3 +502,12 @@ Queued jobs are removed immediately. Running crawls move to `cancelling` and
 are marked `cancelled` when the worker reaches its completion/error boundary;
 the current crawler is not forcibly interrupted mid-request. Cancellation is
 tenant-scoped and recorded in the activity log.
+
+
+### Staging-only write allowlist
+
+WordPress write mode, apply and rollback are disabled unless
+`RANKBRIDGE_WORDPRESS_STAGING_HOSTS` contains the exact staging hostname
+(comma-separated hostnames, no wildcards). The default is empty. Only add an
+isolated staging host; never add a production hostname. This is an operator
+guardrail, not automatic proof that a site is non-production.
