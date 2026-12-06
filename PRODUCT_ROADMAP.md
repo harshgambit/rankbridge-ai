@@ -43,12 +43,14 @@ finding references, endpoint transport policy and evidence limits.
 
 - [x] Import Search Console query/page CSV exports through tenant-authenticated API routes.
 - [x] Persist imported visibility snapshots per organization and expose paginated list/detail reads.
-- [ ] Google Search Console OAuth with least-privilege read-only scopes.
+- [x] Google Search Console OAuth connection with read-only scope, PKCE, one-time state, encrypted refresh-token storage and tenant-scoped property listing.
+- [ ] Automated query/page/date synchronization and historical snapshots.
 - Bing Webmaster Tools integration where supported.
 - Persist query/page/date metrics with source, property, date range and import time.
 - Compare periods, detect meaningful changes and separate observed data from
   crawler-derived heuristics.
-- User-controlled refresh, token revocation and encrypted credential storage.
+- [x] User-controlled Google connection and disconnect; encrypted credential storage.
+- [ ] User-controlled data refresh and provider-token revocation.
 
 Acceptance: verified property ownership, tenant-scoped credentials, token
 encryption, consent, rate limits and integration tests using mocked providers.
