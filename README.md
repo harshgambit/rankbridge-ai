@@ -283,7 +283,14 @@ the encryption key. Connect while signed in at
 signed-in user and organization, uses one-time state and PKCE, and stores only
 an AES-256-GCM-encrypted refresh token. The property endpoint is
 `GET /v1/integrations/google-search-console/properties`; it reports the Google
-permission level and explicitly marks owner-level properties. Disconnect with
+permission level and explicitly marks owner-level properties. Trigger a bounded
+query or page snapshot with
+`POST /v1/integrations/google-search-console/sync` using JSON fields
+`site_url`, `start_date`, `end_date`, optional `dimension` (`query` or
+`page`) and optional `row_limit` (maximum 25,000). Sync requires owner-level
+access to the exact selected property, accepts date ranges up to 400 days, and
+stores tenant-scoped snapshots. Read history with
+`GET /v1/integrations/google-search-console/syncs`. Disconnect with
 `DELETE /v1/integrations/google-search-console`.
 
 This integration is read-only and self-hosted. It does not modify Search

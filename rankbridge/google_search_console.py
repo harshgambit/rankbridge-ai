@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 GOOGLE_AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
 GOOGLE_SITES_ENDPOINT = "https://searchconsole.googleapis.com/webmasters/v3/sites"
+GOOGLE_ANALYTICS_ENDPOINT = "https://searchconsole.googleapis.com/webmasters/v3/sites"
 GOOGLE_SCOPE = "https://www.googleapis.com/auth/webmasters.readonly"
 STATE_TTL_SECONDS = 600
 
