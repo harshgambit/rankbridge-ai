@@ -228,7 +228,7 @@ def test_wordpress_write_mode_requires_restricted_edit_capabilities(tmp_path, mo
                 "id": 77, "name": "Restricted Editor", "roles": ["custom_seo_editor"],
                 "capabilities": {
                     "read": True, "edit_posts": True,
-                    "edit_published_posts": True, "publish_posts": True,
+                    "edit_published_posts": True,
                 },
             },
         ),
