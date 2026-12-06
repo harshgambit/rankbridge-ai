@@ -146,7 +146,7 @@ def _fetch_report(
 
 def process_due_gsc_schedules(
     db_path: str, *, worker_id: str | None = None,
-    now: datetime | None = None, limit: int = 3,
+    now: datetime | None = None, limit: int = 1,
 ) -> int:
     """Claim and execute due schedules, returning the number attempted."""
     if not all(os.getenv(name) for name in (
