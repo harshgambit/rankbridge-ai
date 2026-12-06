@@ -426,8 +426,8 @@ server-side. Review the provider's data handling before sending private content.
 
 The WordPress connect form is read-only by default. An operator can explicitly
 opt into restricted write mode only with a custom role that has
-`edit_posts` and `edit_published_posts`, but does not have delete, page-edit,
-upload or site-administration capabilities. Administrator accounts are
+`edit_posts` and `edit_published_posts`, but does not have publish, edit-other,
+delete, page-edit, upload or site-administration capabilities. Administrator accounts are
 rejected.
 
 A draft must first be approved, then a user must separately confirm the
