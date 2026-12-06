@@ -101,7 +101,8 @@ is complete and independently security-reviewed.
 - [x] Vetted preview-only remediation proposals from audit findings.
 - [x] Tenant-scoped approve/reject/pending decisions with activity logging.
 - [x] Read-only WordPress Application Password connection with encrypted storage and published post/page listing.
-- [ ] Preview/diff for proposed WordPress content changes.
+- [x] AI-generated title/excerpt draft previews stored in RankBridge with human review decisions; no CMS writes.
+- [ ] Side-by-side WordPress preview/diff and approved CMS write execution.
 - [ ] CMS write adapters with scoped credentials and rollback.
 - [ ] Explicit per-action approval, least-privilege credentials and scoped writes.
 - High-risk canonical, robots, redirects, deletion and bulk content changes
