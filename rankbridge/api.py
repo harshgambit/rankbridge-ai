@@ -2111,9 +2111,11 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 encryption_key=encryption_key,
             )
             execution = db.execute(
-                """SELECT * FROM wordpress_draft_executions
-                   WHERE draft_id = ? AND organization_id = ?""",
-                (draft_id, principal.organization_id),
+                """SELECT e.*, d.site_url, d.post_link
+                   FROM wordpress_draft_executions e
+                   JOIN wordpress_drafts d ON d.id = e.draft_id
+                   WHERE e.draft_id = ? AND e.organization_id = ? AND d.organization_id = ?""",
+                (draft_id, principal.organization_id, principal.organization_id),
             ).fetchone()
         if connection is None:
             raise HTTPException(status_code=404, detail="WordPress is not connected.")
@@ -2121,10 +2123,14 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             raise HTTPException(status_code=403, detail="WordPress write mode is not enabled for this connection.")
         if execution is None or execution["status"] != "applied":
             raise HTTPException(status_code=409, detail="Only a verified applied draft can be rolled back.")
+        if execution["site_url"] != connection.site_url:
+            raise HTTPException(status_code=409, detail="Reconnect to the original WordPress site before rollback.")
         try:
-            _, current_title, current_excerpt = _read_wordpress_post_for_write(
+            post, current_title, current_excerpt = _read_wordpress_post_for_write(
                 connection, execution["post_id"],
             )
+            if post.get("link") != execution["post_link"]:
+                raise HTTPException(status_code=409, detail="The WordPress post URL changed; rollback is blocked.")
             if current_title != execution["after_title"] or current_excerpt != execution["after_excerpt"]:
                 raise HTTPException(
                     status_code=409,
