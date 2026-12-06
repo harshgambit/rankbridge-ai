@@ -3966,6 +3966,24 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         require_scope(principal, "audits:write")
         now = _now()
         with _connect(db_path) as db:
+            active = db.execute(
+                "SELECT COUNT(*) FROM gsc_sync_schedules WHERE organization_id = ? AND enabled = 1",
+                (principal.organization_id,),
+            ).fetchone()[0]
+            current = db.execute(
+                "SELECT enabled FROM gsc_sync_schedules WHERE id = ? AND organization_id = ?",
+                (schedule_id, principal.organization_id),
+            ).fetchone()
+            if current is None:
+                raise HTTPException(status_code=404, detail="Search Console schedule not found.")
+            max_schedules = max(1, min(
+                50, int(os.getenv("RANKBRIDGE_TENANT_MAX_GSC_SCHEDULES", "5"))
+            ))
+            if not current["enabled"] and active >= max_schedules:
+                raise HTTPException(
+                    status_code=429,
+                    detail="This workspace has reached its active Search Console schedule limit.",
+                )
             cursor = db.execute(
                 """UPDATE gsc_sync_schedules
                    SET enabled = 1, next_run_at = ?, last_error = NULL, updated_at = ?
