@@ -475,6 +475,26 @@ same persistent volume. For local development, start `rankbridge-api` first, the
 not a horizontally scalable multi-host queue; use a managed queue/database
 architecture before running multiple worker hosts.
 
+## Historical data retention
+
+The dedicated worker can prune old audit history and tenant activity events.
+Automatic pruning is **disabled by default**; set these operator-controlled
+environment variables to opt in:
+
+- `RANKBRIDGE_AUDIT_RETENTION_DAYS`: age threshold for completed/failed audits
+  (for example, `90`). A value of `0` disables audit pruning.
+- `RANKBRIDGE_ACTIVITY_RETENTION_DAYS`: age threshold for tenant activity
+  events (for example, `365`). A value of `0` disables event pruning.
+- `RANKBRIDGE_RETENTION_BATCH_SIZE`: maximum rows per table per daily cleanup
+  pass (default `500`, maximum `5000`).
+
+Only terminal audits are eligible. Queued/running audits, projects, and audits
+referenced by WordPress drafts are retained; keeping those audits also preserves
+the review context for CMS updates and rollback records. Deleting an eligible
+audit cascades to its queue/progress snapshot, AI analysis and fix decisions.
+Activity events are pruned independently. Cleanup runs about once per day when
+the dedicated worker is running. Back up the SQLite volume before enabling
+automatic deletion; retention is an irreversible storage policy, not an archive.
 
 ## Tenant audit limits
 
