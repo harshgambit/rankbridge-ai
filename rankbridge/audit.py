@@ -34,8 +34,9 @@ def audit_site(
         max_pages=settings.max_pages,
         max_depth=settings.max_depth,
         timeout=settings.timeout,
-        progress_callback=progress_callback,
     )
+    if progress_callback is not None:
+        crawler.progress_callback = progress_callback
     pages, skipped, notes = crawler.crawl(url, seed_urls=sitemap_urls)
     notes.append(f"Seeded crawl with {len(sitemap_urls)} same-host sitemap URL(s).")
     if progress_callback:
