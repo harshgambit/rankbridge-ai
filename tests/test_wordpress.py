@@ -138,6 +138,7 @@ def _lock_test_database():
         )"""
     )
     initialize_wordpress_schema(db)
+    db.commit()
     return db
 
 
@@ -186,6 +187,7 @@ def test_expired_wordpress_lock_is_reclaimed_unless_execution_needs_reconciliati
            (draft_id, organization_id, post_id, status)
            VALUES ('draft-1', 'org-a', 10, 'applying')"""
     )
+    db.commit()
     assert acquire_wordpress_post_lock(
         db, organization_id="org-a", site_url="https://example.com",
         post_id=10, lock_token="old-lock-10", now="2026-12-07T00:00:00+00:00",
