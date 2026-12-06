@@ -75,7 +75,12 @@ def test_monthly_requested_page_budget_is_tenant_scoped(tmp_path, monkeypatch):
         json={"max_pages": 5},
     )
     assert allowed.status_code == 202
-    assert allowed.json()["status"] == "completed"
+    completed = client.get(
+        f"/v1/audits/{allowed.json()['id']}",
+        headers=headers_b,
+    )
+    assert completed.status_code == 200
+    assert completed.json()["status"] == "completed"
 
 
 def test_active_audit_limit_is_enforced_per_workspace(tmp_path, monkeypatch):
