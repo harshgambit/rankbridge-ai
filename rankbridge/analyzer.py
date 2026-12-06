@@ -148,6 +148,16 @@ def build_report(target, crawled, skipped, notes, sitemap_urls=None, diagnostics
                     url=page.url,
                 ))
     sitemap_urls = list(dict.fromkeys(sitemap_urls or []))
+    sitemap_set = set(sitemap_urls)
+    for page in pages:
+        if page.url in sitemap_set and page.canonical_url and page.canonical_url.rstrip("/") != page.url.rstrip("/"):
+            page.findings.append(Finding(
+                code="SITEMAP_CANONICAL_MISMATCH", category="indexability", severity="medium",
+                title="Sitemap URL differs from declared canonical",
+                detail=f"Sitemap lists this URL, but the page declares {page.canonical_url} as canonical.",
+                recommendation="Confirm whether the sitemap should list the canonical URL or whether the canonical declaration is intentional.",
+                url=page.url,
+            ))
     crawled_urls = {p.url for p in pages}
     sitemap_crawled = [url for url in sitemap_urls if url in crawled_urls]
     sitemap_not_crawled = [url for url in sitemap_urls if url not in crawled_urls]
