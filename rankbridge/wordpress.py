@@ -176,8 +176,9 @@ def get_wordpress_connection_metadata(
         return None
     capabilities = json.loads(row["capabilities_json"])
     write_capabilities = (
-        "edit_posts", "edit_published_posts", "edit_pages", "publish_posts",
-        "delete_posts", "delete_others_posts", "manage_options", "upload_files",
+        "edit_posts", "edit_published_posts", "edit_others_posts", "edit_pages",
+        "publish_posts", "delete_posts", "delete_published_posts",
+        "delete_private_posts", "delete_others_posts", "manage_options", "upload_files",
     )
     return {
         "site_url": row["site_url"],
