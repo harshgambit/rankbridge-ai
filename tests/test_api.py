@@ -80,3 +80,50 @@ def test_unknown_project_returns_404(client):
 def test_api_requires_a_strong_configured_key(tmp_path):
     with pytest.raises(RuntimeError):
         api.create_app(api_key="short", database_path=str(tmp_path / "db.sqlite3"))
+
+
+def test_project_detail_and_paginated_audit_history(client, monkeypatch):
+    monkeypatch.setattr(
+        api, "audit_site",
+        lambda target, options: AuditReport(target=target, pages_crawled=2),
+    )
+    project = client.post(
+        "/v1/projects", headers=headers(),
+        json={"name": "History", "base_url": "https://example.com"},
+    ).json()
+
+    detail = client.get(f"/v1/projects/{project['id']}", headers=headers())
+    assert detail.status_code == 200
+    assert detail.json()["id"] == project["id"]
+
+    for _ in range(2):
+        client.post(
+            f"/v1/projects/{project['id']}/audits",
+            headers=headers(), json={"max_pages": 2},
+        )
+
+    history = client.get(
+        f"/v1/projects/{project['id']}/audits?limit=1&offset=0",
+        headers=headers(),
+    )
+    assert history.status_code == 200
+    assert len(history.json()) == 1
+    assert history.json()[0]["status"] == "completed"
+
+
+def test_audit_queue_has_a_global_safety_cap(client):
+    project = client.post(
+        "/v1/projects", headers=headers(),
+        json={"name": "Queue", "base_url": "https://example.com"},
+    ).json()
+    with api._connect(client.app.state.database_path) as db:
+        for index in range(3):
+            db.execute(
+                "INSERT INTO audits (id, project_id, status, created_at) VALUES (?, ?, 'queued', ?)",
+                (f"queued-{index}", project["id"], "2026-12-06T00:00:00+00:00"),
+            )
+    response = client.post(
+        f"/v1/projects/{project['id']}/audits",
+        headers=headers(), json={},
+    )
+    assert response.status_code == 429
