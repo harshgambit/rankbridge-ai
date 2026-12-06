@@ -1,4 +1,5 @@
 import base64
+import json
 import secrets
 import uuid
 from types import SimpleNamespace
@@ -82,7 +83,7 @@ def test_wordpress_ai_draft_is_saved_and_decision_never_publishes(tmp_path, monk
 
     def fake_get(url, **kwargs):
         calls.append(("GET", url))
-        assert kwargs["auth"] == ("subscriber", "readonlyapplicationpassword")
+        assert kwargs["auth"] == ("subscriber", "read-only-application-password")
         return SimpleNamespace(
             raise_for_status=lambda: None,
             json=lambda: {
@@ -169,9 +170,25 @@ def test_wordpress_ai_draft_requires_matching_audit_finding(tmp_path, monkeypatc
 
 def test_wordpress_draft_history_is_tenant_scoped(tmp_path, monkeypatch):
     client = setup_client(tmp_path, monkeypatch)
-    _, _, cookies_a = identity(client, "wp-draft-tenant-a")
+    organization_a, _, cookies_a = identity(client, "wp-draft-tenant-a")
     _, _, cookies_b = identity(client, "wp-draft-tenant-b")
-    assert client.get("/v1/integrations/wordpress/drafts", cookies=cookies_a).json() == []
+    with api._connect(client.app.state.database_path) as db:
+        db.execute(
+            """INSERT INTO wordpress_drafts
+               (id, organization_id, site_url, post_id, post_link, audit_id,
+                current_title, current_excerpt, proposed_title, proposed_excerpt,
+                rationale, based_on_codes_json, limitations_json, provider_model,
+                decision, decision_comment, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?, ?)""",
+            ("draft-tenant-a", organization_a, "https://example.com", 7,
+             "https://example.com/post/", "audit-a", "Before", "Excerpt",
+             "After", "New excerpt", "Rationale", json.dumps(["TITLE_MISSING"]),
+             json.dumps([]), "mock-model", "2026-12-01T00:00:00+00:00",
+             "2026-12-01T00:00:00+00:00"),
+        )
+    assert [item["id"] for item in client.get(
+        "/v1/integrations/wordpress/drafts", cookies=cookies_a
+    ).json()] == ["draft-tenant-a"]
     assert client.get("/v1/integrations/wordpress/drafts", cookies=cookies_b).json() == []
 
 
