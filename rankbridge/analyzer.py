@@ -43,7 +43,11 @@ def analyze_page(url, status, html, response_headers=None):
     if not page.description:
         add("DESCRIPTION_MISSING", "seo", "medium", "Missing meta description", "No meta description found.", "Write a useful page-specific summary.")
 
-    canonical = soup.find("link", rel=lambda value: value and "canonical" in [v.lower() for v in (value if isinstance(value, list) else value.split())])
+    canonical_tags = soup.find_all("link", rel=lambda value: value and "canonical" in [v.lower() for v in (value if isinstance(value, list) else value.split())])
+    valid_canonicals = [tag.get("href", "").strip() for tag in canonical_tags if tag.get("href", "").strip()]
+    if len(valid_canonicals) > 1:
+        add("CANONICAL_MULTIPLE", "technical", "high", "Multiple canonical declarations", f"Detected {len(valid_canonicals)} canonical href values.", "Keep one intentional canonical declaration in the rendered document.")
+    canonical = canonical_tags[0] if canonical_tags else None
     if not canonical or not canonical.get("href", "").strip():
         add("CANONICAL_MISSING", "technical", "medium", "Canonical not detected",
             "No canonical link with an href was detected.", "Confirm the preferred URL before adding a canonical.")
