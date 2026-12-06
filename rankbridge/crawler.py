@@ -56,15 +56,12 @@ def discover_sitemap(base_url: str, timeout: float = 10.0) -> list[str]:
     base_url = validate_public_url(base_url)
     parsed = urlparse(base_url)
     origin = f"{parsed.scheme}://{parsed.netloc}"
-    robots = RobotFileParser()
     sitemap_locations = [origin + "/sitemap.xml"]
     try:
         response = httpx.get(origin + "/robots.txt", timeout=timeout,
                              headers={"User-Agent": AGENT}, follow_redirects=False)
         if response.status_code == 200 and len(response.content) <= 256_000:
-            lines = response.text.splitlines()
-            robots.parse(lines)
-            for line in lines:
+            for line in response.text.splitlines():
                 if line.lower().startswith("sitemap:"):
                     sitemap_locations.insert(0, line.split(":", 1)[1].strip())
     except (httpx.HTTPError, ValueError):
@@ -110,23 +107,28 @@ class SiteCrawler:
         self.max_depth = max(0, min(max_depth, 10))
         self.timeout = timeout
         self.max_bytes = max_bytes
+        self.diagnostics = {"robots_blocked_urls": [], "redirect_responses": []}
 
     def crawl(self, start_url, seed_urls=None):
         start_url = validate_public_url(start_url)
         origin = urlparse(start_url)
         robots = RobotFileParser()
         robots_url = f"{origin.scheme}://{origin.netloc}/robots.txt"
+        robots_status = "unavailable"
         try:
             with httpx.stream("GET", robots_url, timeout=self.timeout,
                               headers={"User-Agent": AGENT}, follow_redirects=False) as rr:
                 if rr.status_code == 200:
                     robots_payload = _read_limited(rr, 256_000)
                     robots.parse(robots_payload.decode("utf-8", errors="replace").splitlines())
+                    robots_status = "loaded"
+                elif rr.status_code == 404:
+                    robots.parse([])
+                    robots_status = "not_found"
                 else:
                     robots.parse([])
+                    robots_status = f"http_{rr.status_code}"
         except (httpx.HTTPError, ValueError):
-            # If robots.txt cannot be retrieved, record the uncertainty and use
-            # the standard parser's permissive empty-rules behavior.
             robots.parse([])
 
         queue = deque([(start_url, 0)])
@@ -151,10 +153,16 @@ class SiteCrawler:
                     validate_public_url(url)
                     if not robots.can_fetch(AGENT, url):
                         skipped += 1
+                        self.diagnostics["robots_blocked_urls"].append(url)
                         continue
                     with client.stream("GET", url) as response:
                         if 300 <= response.status_code < 400:
                             skipped += 1
+                            self.diagnostics["redirect_responses"].append({
+                                "url": url,
+                                "status": str(response.status_code),
+                                "location": response.headers.get("location", ""),
+                            })
                             notes.append(f"Skipped redirect response for {url}; redirects are not followed.")
                             continue
                         if response.status_code != 200:
@@ -165,8 +173,9 @@ class SiteCrawler:
                             skipped += 1
                             continue
                         payload = _read_limited(response, self.max_bytes)
+                        headers = dict(response.headers)
                     html = payload.decode("utf-8", errors="replace")
-                    pages.append({"url": url, "status": 200, "html": html, "headers": dict(response.headers)})
+                    pages.append({"url": url, "status": 200, "html": html, "headers": headers})
                     if depth < self.max_depth:
                         soup = BeautifulSoup(html, "html.parser")
                         for anchor in soup.select("a[href]"):
@@ -179,4 +188,6 @@ class SiteCrawler:
                 except (httpx.HTTPError, ValueError) as exc:
                     skipped += 1
                     notes.append(f"Skipped {url}: {exc}")
+        if robots_status != "loaded":
+            notes.append(f"robots.txt rules were {robots_status}; crawler used permissive empty rules. Verify access policy manually.")
         return pages, skipped, notes
