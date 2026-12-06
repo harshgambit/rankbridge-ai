@@ -2541,6 +2541,17 @@ def _initialize_database(db_path: str) -> None:
                 pages_discovered INTEGER,
                 updated_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS audit_progress_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                audit_id TEXT NOT NULL REFERENCES audits(id) ON DELETE CASCADE,
+                stage TEXT NOT NULL,
+                pages_crawled INTEGER NOT NULL DEFAULT 0,
+                pages_skipped INTEGER NOT NULL DEFAULT 0,
+                pages_discovered INTEGER,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_audit_progress_events_audit_id
+                ON audit_progress_events(audit_id, id ASC);
         """)
         queue_columns = {row["name"] for row in db.execute("PRAGMA table_info(audit_queue)")}
         if "cancel_requested" not in queue_columns:
@@ -2940,6 +2951,12 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             db.execute(
                 """INSERT INTO audit_progress
                    (audit_id, stage, pages_crawled, pages_skipped, pages_discovered, updated_at)
+                   VALUES (?, 'queued', 0, 0, NULL, ?)""",
+                (audit_id, created_at),
+            )
+            db.execute(
+                """INSERT INTO audit_progress_events
+                   (audit_id, stage, pages_crawled, pages_skipped, pages_discovered, created_at)
                    VALUES (?, 'queued', 0, 0, NULL, ?)""",
                 (audit_id, created_at),
             )
