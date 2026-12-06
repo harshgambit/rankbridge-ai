@@ -302,3 +302,21 @@ def test_wordpress_write_connection_is_blocked_without_staging_allowlist(tmp_pat
     )
     assert response.status_code == 403
     assert "staging hosts" in response.json()["detail"]
+
+
+def test_wordpress_staging_allowlist_uses_exact_hostname_not_suffix_match(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    _, session, cookies = browser_identity(client, "wp-hostname-spoof")
+    monkeypatch.setenv("RANKBRIDGE_WORDPRESS_STAGING_HOSTS", "staging.example.com")
+    response = client.post(
+        "/v1/integrations/wordpress/connect",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={
+            "site_url": "https://staging.example.com.attacker.test",
+            "username": "restricted-editor",
+            "application_password": "restrictededitorpasswordlong",
+            "allow_writes": True,
+        },
+    )
+    assert response.status_code == 403
