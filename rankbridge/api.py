@@ -15,7 +15,7 @@ from typing import Annotated
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, status
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .audit import AuditOptions, audit_site
 from .crawler import validate_public_url
@@ -25,6 +25,19 @@ from .models import AuditReport
 class ProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     base_url: str = Field(min_length=8, max_length=2048)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Project name cannot be blank.")
+        return normalized
+
+    @field_validator("base_url")
+    @classmethod
+    def normalize_base_url(cls, value: str) -> str:
+        return value.strip()
 
 
 class ProjectRead(BaseModel):
