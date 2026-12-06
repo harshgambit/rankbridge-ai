@@ -50,6 +50,9 @@ def test_gsc_transaction_is_bound_to_organization_and_user(tmp_path):
     assert consume_gsc_transaction(
         db, state=transaction.state, organization_id="org-b", user_id="user-a"
     ) is None
+    assert consume_gsc_transaction(
+        db, state=transaction.state, organization_id="org-a", user_id="user-a"
+    ) is not None
 
 
 def test_refresh_token_encryption_is_authenticated_and_tenant_bound():
