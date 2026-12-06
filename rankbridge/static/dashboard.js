@@ -1,6 +1,7 @@
 (() => {
   "use strict";
   let apiKey = "";
+  let csrfToken = "";
   const $ = (selector) => document.querySelector(selector);
   const connectPanel = $("#connect-panel");
   const workspace = $("#workspace");
@@ -11,9 +12,11 @@
   async function request(path, options = {}) {
     const response = await fetch(path, {
       ...options,
+      credentials: "same-origin",
       headers: {
-        "Content-Type": "application/json",
-        "Authorization": "Bearer " + apiKey,
+        ...(options.body ? {"Content-Type": "application/json"} : {}),
+        ...(apiKey ? {"Authorization": "Bearer " + apiKey} : {}),
+        ...(csrfToken ? {"X-CSRF-Token": csrfToken} : {}),
         ...(options.headers || {})
       }
     });
@@ -157,6 +160,35 @@
     }
   }
 
+  $("#login-button").addEventListener("click", () => {
+    window.location.assign("/auth/login");
+  });
+
+  $("#logout-button").addEventListener("click", async () => {
+    try {
+      await request("/auth/logout", {method: "POST"});
+      csrfToken = "";
+      apiKey = "";
+      workspace.hidden = true;
+      connectPanel.hidden = false;
+      showMessage("#connect-message", "You have been signed out.");
+    } catch (error) {
+      showMessage("#project-message", error.message, true);
+    }
+  });
+
+  async function bootstrapSession() {
+    try {
+      const session = await request("/auth/me");
+      csrfToken = session.csrf_token;
+      connectPanel.hidden = true;
+      workspace.hidden = false;
+      await loadProjects();
+    } catch (_) {
+      // No browser session: retain the API-key connection option.
+    }
+  }
+
   $("#connect-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const input = $("#api-key");
@@ -195,4 +227,5 @@
     (error) => showMessage("#project-message", error.message, true)
   ));
   $("#close-results").addEventListener("click", () => { results.hidden = true; });
+  bootstrapSession();
 })();
