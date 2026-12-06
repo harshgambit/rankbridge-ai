@@ -284,3 +284,110 @@ def test_activity_event_endpoint_requires_audit_read_scope(client):
 def test_audit_progress_endpoint_hides_unknown_audits(client):
     response = client.get("/v1/audits/not-a-real-audit/progress", headers=headers())
     assert response.status_code == 404
+
+
+
+def test_https_file_domain_verification_round_trip(client, monkeypatch):
+    import httpx
+
+    project = client.post(
+        "/v1/projects", headers=headers(),
+        json={"name": "Verified site", "base_url": "https://example.com"},
+    ).json()
+    challenge = client.post(
+        f"/v1/projects/{project['id']}/domain-verifications",
+        headers=headers(),
+    )
+    assert challenge.status_code == 201
+    payload = challenge.json()
+    assert payload["hostname"] == "example.com"
+    assert payload["method"] == "https_file"
+    assert payload["status"] == "pending"
+    assert payload["verification_token"]
+    assert payload["file_path"].startswith("/.well-known/rankbridge-verification/")
+
+    class FakeStream:
+        status_code = 200
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def iter_bytes(self):
+            yield payload["verification_token"].encode("utf-8")
+
+    monkeypatch.setattr(httpx, "stream", lambda *args, **kwargs: FakeStream())
+    verified = client.post(
+        f"/v1/projects/{project['id']}/domain-verifications/{payload['id']}/verify",
+        headers=headers(),
+    )
+    assert verified.status_code == 200
+    assert verified.json()["status"] == "verified"
+    listing = client.get(
+        f"/v1/projects/{project['id']}/domain-verifications",
+        headers=headers(),
+    )
+    assert listing.status_code == 200
+    assert listing.json()[0]["status"] == "verified"
+    assert "verification_token" not in listing.json()[0]
+
+
+def test_domain_verification_rejects_wrong_file_contents(client, monkeypatch):
+    import httpx
+
+    project = client.post(
+        "/v1/projects", headers=headers(),
+        json={"name": "Mismatch site", "base_url": "https://example.com"},
+    ).json()
+    challenge = client.post(
+        f"/v1/projects/{project['id']}/domain-verifications",
+        headers=headers(),
+    ).json()
+
+    class FakeStream:
+        status_code = 200
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def iter_bytes(self):
+            yield b"not-the-verification-token"
+
+    monkeypatch.setattr(httpx, "stream", lambda *args, **kwargs: FakeStream())
+    response = client.post(
+        f"/v1/projects/{project['id']}/domain-verifications/{challenge['id']}/verify",
+        headers=headers(),
+    )
+    assert response.status_code == 409
+    assert "do not match" in response.json()["detail"]
+
+
+def test_domain_verification_requires_https_and_invalidates_old_challenges(client):
+    insecure = client.post(
+        "/v1/projects", headers=headers(),
+        json={"name": "HTTP site", "base_url": "http://example.com"},
+    ).json()
+    rejected = client.post(
+        f"/v1/projects/{insecure['id']}/domain-verifications",
+        headers=headers(),
+    )
+    assert rejected.status_code == 422
+
+    secure = client.post(
+        "/v1/projects", headers=headers(),
+        json={"name": "Rotating challenge", "base_url": "https://example.org"},
+    ).json()
+    first = client.post(
+        f"/v1/projects/{secure['id']}/domain-verifications",
+        headers=headers(),
+    ).json()
+    second = client.post(
+        f"/v1/projects/{secure['id']}/domain-verifications",
+        headers=headers(),
+    ).json()
+    assert first["id"] != second["id"]
+    with api._connect(client.app.state.database_path) as db:
+        old = db.execute(
+            "SELECT status FROM domain_verifications WHERE id = ?",
+            (first["id"],),
+        ).fetchone()
+    assert old["status"] == "expired"
