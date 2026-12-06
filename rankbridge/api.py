@@ -1610,8 +1610,9 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 )
             write_capabilities = (
                 "edit_posts", "edit_published_posts", "publish_posts", "delete_posts",
-                "delete_others_posts", "edit_pages", "delete_pages", "manage_options",
-                "upload_files",
+                "publish_posts", "edit_others_posts", "delete_published_posts",
+                "delete_private_posts", "delete_others_posts", "edit_pages",
+                "delete_pages", "manage_options", "upload_files",
             )
             if payload.allow_writes:
                 if not capabilities.get("edit_posts") or not capabilities.get("edit_published_posts"):
@@ -1620,8 +1621,9 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                         detail="Write mode requires edit_posts and edit_published_posts capabilities.",
                     )
                 dangerous = (
-                    "delete_posts", "delete_others_posts", "edit_pages", "delete_pages",
-                    "manage_options", "upload_files",
+                    "publish_posts", "edit_others_posts", "delete_posts",
+                    "delete_published_posts", "delete_private_posts", "delete_others_posts",
+                    "edit_pages", "delete_pages", "manage_options", "upload_files",
                 )
                 if any(capabilities.get(name, False) for name in dangerous):
                     raise HTTPException(
