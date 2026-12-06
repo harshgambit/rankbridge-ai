@@ -79,7 +79,7 @@ def test_gsc_oauth_connect_properties_and_disconnect(client, monkeypatch):
             assert kwargs["data"]["code_verifier"]
             return SimpleNamespace(
                 raise_for_status=lambda: None,
-                json=lambda: {"access_token": "short-lived-access", "refresh_token": "long-lived-refresh"},
+                json=lambda: {"access_token": "short-lived-access", "refresh_token": "long-lived-refresh", "scope": "https://www.googleapis.com/auth/webmasters.readonly"},
             )
         assert kwargs["data"]["grant_type"] == "refresh_token"
         assert kwargs["data"]["refresh_token"] == "long-lived-refresh"
