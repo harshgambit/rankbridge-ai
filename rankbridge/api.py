@@ -181,6 +181,19 @@ def _initialize_database(db_path: str) -> None:
             ON gsc_syncs(organization_id, created_at DESC)
         """)
         db.execute("""
+            CREATE TABLE IF NOT EXISTS ai_analyses (
+                id TEXT PRIMARY KEY,
+                organization_id TEXT,
+                audit_id TEXT NOT NULL REFERENCES audits(id) ON DELETE CASCADE,
+                analysis_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_ai_analyses_audit_created
+            ON ai_analyses(audit_id, created_at DESC)
+        """)
+        db.execute("""
             CREATE TABLE IF NOT EXISTS visibility_imports (
                 id TEXT PRIMARY KEY,
                 organization_id TEXT,
@@ -1221,6 +1234,94 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             error=row["error"],
         )
 
+
+    @app.post("/v1/audits/{audit_id}/analyze-ai", status_code=201, dependencies=auth)
+    def analyze_audit_ai(
+        audit_id: str,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        """Run explicitly requested, evidence-grounded AI analysis for a completed audit."""
+        require_scope(principal, "audits:write")
+        sql = (
+            "SELECT a.id, a.report_json FROM audits a "
+            "JOIN projects p ON p.id = a.project_id WHERE a.id = ?"
+        )
+        params: tuple = (audit_id,)
+        if not principal.operator:
+            sql += " AND p.organization_id = ?"
+            params += (principal.organization_id,)
+        with _connect(db_path) as db:
+            row = db.execute(sql, params).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Audit not found.")
+        if not row["report_json"]:
+            raise HTTPException(status_code=409, detail="Audit must be completed before AI analysis.")
+        report = AuditReport.model_validate_json(row["report_json"])
+        try:
+            from .ai_analysis import AIConfigurationError, analyze_report_with_ai
+            analysis = analyze_report_with_ai(report)
+        except AIConfigurationError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except Exception as exc:
+            import httpx
+            if isinstance(exc, httpx.HTTPError):
+                raise HTTPException(status_code=502, detail="Configured AI provider request failed.") from exc
+            if isinstance(exc, ValueError):
+                raise HTTPException(status_code=502, detail="AI provider returned an invalid analysis.") from exc
+            raise
+        analysis_id, created_at = str(uuid.uuid4()), _now()
+        serialized = analysis.model_dump_json()
+        with _connect(db_path) as db:
+            db.execute(
+                """INSERT INTO ai_analyses
+                   (id, organization_id, audit_id, analysis_json, created_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (analysis_id, principal.organization_id, audit_id, serialized, created_at),
+            )
+            record_tenant_event(
+                db, principal, action="audit.ai_analysis.created",
+                resource_type="ai_analysis", resource_id=analysis_id,
+                metadata={"audit_id": audit_id, "insights_count": len(analysis.insights)},
+            )
+        return {
+            "id": analysis_id,
+            "audit_id": audit_id,
+            "created_at": created_at,
+            "analysis": analysis.model_dump(),
+        }
+
+    @app.get("/v1/audits/{audit_id}/ai-analysis", dependencies=auth)
+    def get_audit_ai_analysis(
+        audit_id: str,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_scope(principal, "audits:read")
+        audit_sql = (
+            "SELECT a.id FROM audits a JOIN projects p ON p.id = a.project_id WHERE a.id = ?"
+        )
+        audit_params: tuple = (audit_id,)
+        if not principal.operator:
+            audit_sql += " AND p.organization_id = ?"
+            audit_params += (principal.organization_id,)
+        with _connect(db_path) as db:
+            audit = db.execute(audit_sql, audit_params).fetchone()
+            if audit is None:
+                raise HTTPException(status_code=404, detail="Audit not found.")
+            analysis_sql = "SELECT id, analysis_json, created_at FROM ai_analyses WHERE audit_id = ?"
+            analysis_params: tuple = (audit_id,)
+            if not principal.operator:
+                analysis_sql += " AND organization_id = ?"
+                analysis_params += (principal.organization_id,)
+            analysis_sql += " ORDER BY created_at DESC, id DESC LIMIT 1"
+            row = db.execute(analysis_sql, analysis_params).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="AI analysis not found.")
+        return {
+            "id": row["id"],
+            "audit_id": audit_id,
+            "created_at": row["created_at"],
+            "analysis": json.loads(row["analysis_json"]),
+        }
 
     def oidc_settings():
         keys = {
