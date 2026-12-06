@@ -28,6 +28,11 @@ class AuditReport(BaseModel):
     target: str
     pages_crawled: int
     pages_skipped: int = 0
+    sitemap_urls_discovered: int = 0
+    sitemap_urls_crawled: int = 0
+    sitemap_urls_not_crawled: list[str] = Field(default_factory=list)
+    robots_blocked_urls: list[str] = Field(default_factory=list)
+    redirect_responses: list[dict[str, str]] = Field(default_factory=list)
     findings: list[Finding] = Field(default_factory=list)
     pages: list[PageResult] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
