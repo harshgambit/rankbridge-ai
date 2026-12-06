@@ -4470,8 +4470,6 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             raise HTTPException(status_code=403, detail="WordPress write mode is not enabled for this connection.")
         if not wordpress_staging_write_allowed(connection.site_url):
             raise HTTPException(status_code=403, detail="WordPress rollback is blocked because this host is not in RANKBRIDGE_WORDPRESS_STAGING_HOSTS.")
-        if not wordpress_staging_write_allowed(connection.site_url):
-            raise HTTPException(status_code=403, detail="WordPress writes are blocked because this host is not in RANKBRIDGE_WORDPRESS_STAGING_HOSTS.")
         if draft is None:
             raise HTTPException(status_code=404, detail="WordPress draft not found.")
         if draft["decision"] != "approved":
