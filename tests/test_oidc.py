@@ -108,7 +108,7 @@ def test_multiple_audiences_require_matching_authorized_party(signing_keys, conf
 def test_non_rs256_algorithm_is_rejected(signing_keys, config):
     token = jwt.encode(
         {"sub": "user-123", "nonce": "n" * 32},
-        key="",
+        key=None,
         algorithm="none",
         headers={"kid": "test-key"},
     )
