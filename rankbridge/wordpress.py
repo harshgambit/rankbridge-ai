@@ -24,6 +24,7 @@ class WordPressConnection:
     wp_user_name: str
     roles: tuple[str, ...]
     capabilities: dict[str, bool]
+    write_enabled: bool
     connected_at: str
 
 
@@ -88,17 +89,21 @@ def initialize_wordpress_schema(db: sqlite3.Connection) -> None:
             wp_user_name TEXT NOT NULL,
             roles_json TEXT NOT NULL,
             capabilities_json TEXT NOT NULL,
+            write_enabled INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
     """)
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(wordpress_connections)")}
+    if "write_enabled" not in columns:
+        db.execute("ALTER TABLE wordpress_connections ADD COLUMN write_enabled INTEGER NOT NULL DEFAULT 0")
 
 
 def save_wordpress_connection(
     db: sqlite3.Connection, *, organization_id: str, site_url: str,
     username: str, application_password: str, wp_user_id: int,
     wp_user_name: str, roles: list[str], capabilities: dict[str, bool],
-    encryption_key: str,
+    encryption_key: str, write_enabled: bool = False,
 ) -> None:
     from datetime import datetime, timezone
     encrypted = encrypt_application_password(
@@ -110,8 +115,8 @@ def save_wordpress_connection(
         db.execute(
             """INSERT INTO wordpress_connections
                (organization_id, site_url, username, encrypted_application_password,
-                wp_user_id, wp_user_name, roles_json, capabilities_json, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                wp_user_id, wp_user_name, roles_json, capabilities_json, write_enabled, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(organization_id) DO UPDATE SET
                  site_url = excluded.site_url,
                  username = excluded.username,
@@ -120,9 +125,11 @@ def save_wordpress_connection(
                  wp_user_name = excluded.wp_user_name,
                  roles_json = excluded.roles_json,
                  capabilities_json = excluded.capabilities_json,
+                 write_enabled = excluded.write_enabled,
                  updated_at = excluded.updated_at""",
             (organization_id, site_url, username, encrypted, wp_user_id,
-             wp_user_name, json.dumps(roles), json.dumps(capabilities), now, now),
+             wp_user_name, json.dumps(roles), json.dumps(capabilities),
+             int(write_enabled), now, now),
         )
 
 
@@ -149,6 +156,7 @@ def get_wordpress_connection(
         wp_user_name=row["wp_user_name"],
         roles=tuple(json.loads(row["roles_json"])),
         capabilities=json.loads(row["capabilities_json"]),
+        write_enabled=bool(row["write_enabled"]),
         connected_at=row["created_at"],
     )
 
@@ -159,7 +167,7 @@ def get_wordpress_connection_metadata(
     import json
     row = db.execute(
         """SELECT site_url, username, wp_user_id, wp_user_name,
-                  roles_json, capabilities_json, created_at, updated_at
+                  roles_json, capabilities_json, write_enabled, created_at, updated_at
            FROM wordpress_connections WHERE organization_id = ?""",
         (organization_id,),
     ).fetchone()
@@ -178,6 +186,7 @@ def get_wordpress_connection_metadata(
         "roles": json.loads(row["roles_json"]),
         "capabilities": capabilities,
         "write_capable": any(capabilities.get(name, False) for name in write_capabilities),
+        "write_enabled": bool(row["write_enabled"]),
         "connected_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
