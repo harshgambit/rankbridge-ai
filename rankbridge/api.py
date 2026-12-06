@@ -68,6 +68,7 @@ class AuditCreate(BaseModel):
     max_depth: int = Field(default=2, ge=0, le=5)
     timeout: float = Field(default=10.0, ge=1.0, le=30.0)
 
+
 class VisibilityImport(BaseModel):
     csv_text: str = Field(min_length=1, max_length=1_000_000)
     source_name: str = Field(default="Search Console export.csv", min_length=1, max_length=120)
