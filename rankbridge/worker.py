@@ -132,6 +132,13 @@ def claim_next_job(
                      pages_discovered = NULL, updated_at = excluded.updated_at""",
                 (row["audit_id"], now),
             )
+        db.execute(
+            """INSERT INTO audit_progress_events
+               (audit_id, stage, pages_crawled, pages_skipped, pages_discovered, created_at)
+               SELECT audit_id, stage, pages_crawled, pages_skipped, pages_discovered, ?
+               FROM audit_progress WHERE audit_id = ?""",
+            (now, row["audit_id"]),
+        )
         db.commit()
         return {
             "audit_id": row["audit_id"],
@@ -168,10 +175,16 @@ def _heartbeat(db_path: str, audit_id: str, worker_id: str, lease_seconds: int, 
 
 
 def _persist_progress(db_path: str, audit_id: str, worker_id: str, snapshot: dict) -> None:
-    """Persist the latest crawl snapshot only while this worker owns the lease."""
+    """Persist a snapshot and append an event only while this worker owns the lease."""
+    now = _now()
+    stage = snapshot.get("stage", "crawling")
+    crawled = max(0, int(snapshot.get("pages_crawled", 0)))
+    skipped = max(0, int(snapshot.get("pages_skipped", 0)))
+    discovered = snapshot.get("pages_discovered")
     db = _connect(db_path)
     try:
-        db.execute(
+        db.execute("BEGIN IMMEDIATE")
+        updated = db.execute(
             """UPDATE audit_progress
                SET stage = ?, pages_crawled = ?, pages_skipped = ?,
                    pages_discovered = ?, updated_at = ?
@@ -179,15 +192,19 @@ def _persist_progress(db_path: str, audit_id: str, worker_id: str, snapshot: dic
                  SELECT 1 FROM audit_queue
                  WHERE audit_id = ? AND worker_id = ? AND status = 'running'
                )""",
-            (
-                snapshot.get("stage", "crawling"),
-                max(0, int(snapshot.get("pages_crawled", 0))),
-                max(0, int(snapshot.get("pages_skipped", 0))),
-                snapshot.get("pages_discovered"),
-                _now(), audit_id, audit_id, worker_id,
-            ),
+            (stage, crawled, skipped, discovered, now, audit_id, audit_id, worker_id),
         )
+        if updated.rowcount:
+            db.execute(
+                """INSERT INTO audit_progress_events
+                   (audit_id, stage, pages_crawled, pages_skipped, pages_discovered, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (audit_id, stage, crawled, skipped, discovered, now),
+            )
         db.commit()
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
 
@@ -202,6 +219,20 @@ def _is_cancel_requested(db_path: str, audit_id: str, worker_id: str) -> bool:
         return bool(row and row["cancel_requested"])
     finally:
         db.close()
+
+
+def _set_progress_stage(db: sqlite3.Connection, audit_id: str, stage: str, now: str) -> None:
+    db.execute(
+        "UPDATE audit_progress SET stage = ?, updated_at = ? WHERE audit_id = ?",
+        (stage, now, audit_id),
+    )
+    db.execute(
+        """INSERT INTO audit_progress_events
+           (audit_id, stage, pages_crawled, pages_skipped, pages_discovered, created_at)
+           SELECT audit_id, stage, pages_crawled, pages_skipped, pages_discovered, ?
+           FROM audit_progress WHERE audit_id = ?""",
+        (now, audit_id),
+    )
 
 
 def _finish_cancelled(db_path: str, audit_id: str, worker_id: str) -> None:
@@ -226,6 +257,7 @@ def _finish_cancelled(db_path: str, audit_id: str, worker_id: str) -> None:
             "UPDATE audits SET status = 'failed', finished_at = ?, error = 'Cancelled by user.' WHERE id = ?",
             (now, audit_id),
         )
+        _set_progress_stage(db, audit_id, "cancelled", now)
         db.commit()
     except Exception:
         db.rollback()
@@ -257,6 +289,7 @@ def _finish_success(db_path: str, audit_id: str, worker_id: str, report_json: st
                 "UPDATE audits SET status = 'failed', finished_at = ?, error = 'Cancelled by user.' WHERE id = ?",
                 (now, audit_id),
             )
+            _set_progress_stage(db, audit_id, "cancelled", now)
             db.commit()
             return
         db.execute(
@@ -264,11 +297,7 @@ def _finish_success(db_path: str, audit_id: str, worker_id: str, report_json: st
                report_json = ?, error = NULL WHERE id = ?""",
             (now, report_json, audit_id),
         )
-        db.execute(
-            """UPDATE audit_progress SET stage = 'completed', updated_at = ?
-               WHERE audit_id = ?""",
-            (now, audit_id),
-        )
+        _set_progress_stage(db, audit_id, "completed", now)
         db.execute(
             """UPDATE audit_queue SET status = 'completed', worker_id = NULL,
                lease_expires_at = NULL, updated_at = ?, last_error = NULL
@@ -326,6 +355,7 @@ def _finish_failure(
                WHERE id = ?""",
             (audit_status, None if retry else now, message, audit_id),
         )
+        _set_progress_stage(db, audit_id, "retrying" if retry else "failed", now)
         db.commit()
     except Exception:
         db.rollback()

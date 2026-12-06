@@ -36,6 +36,47 @@
     return payload;
   }
 
+  async function streamAuditProgress(id, onProgress, signal) {
+    const response = await fetch(
+      "/v1/audits/" + encodeURIComponent(id) + "/progress/stream",
+      {
+        credentials: "same-origin",
+        signal,
+        headers: {
+          ...(apiKey ? {"Authorization": "Bearer " + apiKey} : {}),
+          ...(csrfToken ? {"X-CSRF-Token": csrfToken} : {})
+        }
+      }
+    );
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.detail || "Progress stream unavailable.");
+    }
+    if (!response.body || !response.body.getReader) return;
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const consumeBlocks = () => {
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() || "";
+      blocks.forEach((block) => {
+        const data = block.split(/\r?\n/)
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trim())
+          .join("\n");
+        if (data && data !== "{}") {
+          try { onProgress(JSON.parse(data)); } catch (_) { /* Ignore malformed frames. */ }
+        }
+      });
+    };
+    while (true) {
+      const chunk = await reader.read();
+      buffer += decoder.decode(chunk.value || new Uint8Array(), {stream: !chunk.done});
+      consumeBlocks();
+      if (chunk.done) break;
+    }
+  }
+
   function node(tag, className, value) {
     const element = document.createElement(tag);
     if (className) element.className = className;
@@ -512,19 +553,14 @@
       discovering_sitemap: "Discovering sitemap",
       crawling: "Crawling pages",
       analyzing: "Analyzing audit findings",
-      completed: "Audit complete"
+      retrying: "Retry scheduled",
+      completed: "Audit complete",
+      cancelled: "Audit cancelled",
+      failed: "Audit failed"
     };
-    for (let attempt = 0; attempt < 180; attempt += 1) {
-      const job = await request("/v1/audits/" + encodeURIComponent(id));
-      if (job.status === "completed") {
-        displayReport(job.report, project.name, job.id);
-        showMessage("#project-message", "Audit completed for " + project.name + ".");
-        return;
-      }
-      if (job.status === "failed" || job.status === "cancelled") {
-        throw new Error(job.error || (job.status === "cancelled" ? "Audit cancelled." : "Audit failed."));
-      }
-      const progress = await request("/v1/audits/" + encodeURIComponent(id) + "/progress");
+    const controller = new AbortController();
+    let streamActive = true;
+    const streamTask = streamAuditProgress(id, (progress) => {
       const stage = stageLabels[progress.stage] || progress.stage || "Processing";
       const discovered = progress.pages_discovered == null
         ? "discovered count not yet known"
@@ -532,9 +568,41 @@
       showMessage("#project-message",
         stage + " · " + progress.pages_crawled + " crawled · " +
         progress.pages_skipped + " skipped · " + discovered);
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }, controller.signal).then(() => {
+      streamActive = false;
+    }).catch(() => {
+      streamActive = false;
+    });
+    try {
+      for (let attempt = 0; attempt < 180; attempt += 1) {
+        const job = await request("/v1/audits/" + encodeURIComponent(id));
+        if (job.status === "completed") {
+          controller.abort();
+          await streamTask;
+          displayReport(job.report, project.name, job.id);
+          showMessage("#project-message", "Audit completed for " + project.name + ".");
+          return;
+        }
+        if (job.status === "failed" || job.status === "cancelled") {
+          throw new Error(job.error || (job.status === "cancelled" ? "Audit cancelled." : "Audit failed."));
+        }
+        if (!streamActive) {
+          const progress = await request("/v1/audits/" + encodeURIComponent(id) + "/progress");
+          const stage = stageLabels[progress.stage] || progress.stage || "Processing";
+          const discovered = progress.pages_discovered == null
+            ? "discovered count not yet known"
+            : progress.pages_discovered + " known";
+          showMessage("#project-message",
+            stage + " · " + progress.pages_crawled + " crawled · " +
+            progress.pages_skipped + " skipped · " + discovered);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+      showMessage("#project-message", "Audit is still running. Open history to check its status.");
+    } finally {
+      controller.abort();
+      await streamTask;
     }
-    showMessage("#project-message", "Audit is still running. Open history to check its status.");
   }
 
   function displayReport(report, title, auditId) {

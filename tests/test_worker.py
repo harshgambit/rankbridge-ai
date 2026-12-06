@@ -32,6 +32,18 @@ def make_database(tmp_path):
             ("worker-audit", 9, 3, 12.0, "2026-12-01T00:00:00+00:00",
              "2026-12-01T00:00:00+00:00"),
         )
+        db.execute(
+            """INSERT INTO audit_progress
+               (audit_id, stage, pages_crawled, pages_skipped, updated_at)
+               VALUES ('worker-audit', 'queued', 0, 0, ?)""",
+            ("2026-12-01T00:00:00+00:00",),
+        )
+        db.execute(
+            """INSERT INTO audit_progress_events
+               (audit_id, stage, pages_crawled, pages_skipped, created_at)
+               VALUES ('worker-audit', 'queued', 0, 0, ?)""",
+            ("2026-12-01T00:00:00+00:00",),
+        )
     return path
 
 
@@ -322,6 +334,13 @@ def test_default_audit_worker_streams_crawl_progress_into_durable_state(tmp_path
     assert progress["pages_crawled"] == 3
     assert progress["pages_skipped"] == 1
     assert progress["pages_discovered"] == 3
+    with api._connect(path) as db:
+        events = db.execute(
+            "SELECT stage FROM audit_progress_events WHERE audit_id = 'worker-audit' ORDER BY id"
+        ).fetchall()
+    assert [row["stage"] for row in events] == [
+        "queued", "starting", "crawling", "analyzing", "completed"
+    ]
 
 
 
