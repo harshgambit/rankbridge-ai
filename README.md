@@ -356,8 +356,9 @@ future implementation; it does not change a website, CMS, file or metadata.
 ## Read-only WordPress connection (optional)
 
 The dashboard can connect a WordPress site using a WordPress Application
-Password. Create a dedicated low-permission WordPress user (ideally a custom
-read-only role) and generate an Application Password from that user's profile.
+Password. By default, create a dedicated low-permission WordPress user (ideally
+a custom read-only role) and generate an Application Password from that user's
+profile. A separate, explicit restricted write mode is documented below.
 Configure the server-side `RANKBRIDGE_TOKEN_ENCRYPTION_KEY` using the same
 32-byte URL-safe base64 key described in the Google Search Console setup.
 
@@ -371,9 +372,9 @@ write endpoint.
 
 Disconnecting removes the encrypted credential from RankBridge. For provider
 revocation, manually delete the Application Password in WordPress under the
-connected user's Profile → Application Passwords. RankBridge enforces this boundary at connection time: accounts with content or
-site write capabilities are rejected and their credentials are not stored. Use
-a dedicated subscriber or custom read-only role. Production hosts
+connected user's Profile → Application Passwords. In default read-only mode, accounts with content or site write capabilities
+are rejected and their credentials are not stored. Use a dedicated subscriber
+or custom read-only role. Production hosts
 must also enforce outbound network restrictions to mitigate DNS rebinding.
 
 
