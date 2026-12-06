@@ -374,3 +374,36 @@ revocation, manually delete the Application Password in WordPress under the
 connected user's Profile → Application Passwords. Never use an administrator
 account if a least-privilege read-only account is available. Production hosts
 must also enforce outbound network restrictions to mitigate DNS rebinding.
+
+
+## Self-hosted Docker deployment
+
+Docker Compose is the recommended self-hosted deployment path. The image runs
+as a non-root user, stores SQLite data in a named persistent volume, exposes a
+health check, and binds the published port to localhost by default.
+
+1. Copy `.env.example` to `.env`.
+2. Generate a random `RANKBRIDGE_API_KEY` and a URL-safe base64 32-byte
+   `RANKBRIDGE_TOKEN_ENCRYPTION_KEY` using the Python commands shown in the
+   environment file. Keep `.env` private; it is git-ignored.
+3. Set OIDC/Google/AI variables only for the integrations you enable.
+4. Run:
+
+```powershell
+docker compose up --build -d
+docker compose ps
+curl http://127.0.0.1:8000/health
+```
+
+Open `/dashboard` through an HTTPS reverse proxy. The Compose port is bound
+to `127.0.0.1` so it is not directly exposed to the public network. Keep
+`RANKBRIDGE_COOKIE_SECURE=true` behind HTTPS. For isolated localhost-only
+testing over plain HTTP, set it to `false` temporarily and never expose that
+configuration publicly.
+
+The named `rankbridge-data` volume persists the SQLite database. Back it up
+regularly and back up the token-encryption key separately: losing that key
+makes encrypted integration credentials unreadable. Container deployment is
+self-hosted single-node operation, not a managed SaaS service; production
+deployments still need TLS, firewall/egress policy, monitoring, restore drills,
+secret management and security review.
