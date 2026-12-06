@@ -122,9 +122,9 @@ def consume_gsc_transaction(
         ).fetchone()
         if row is None:
             return None
+        if row["organization_id"] != organization_id or row["user_id"] != user_id:
+            return None
         db.execute("DELETE FROM gsc_oauth_states WHERE state_hash = ?", (_digest(state),))
-    if row["organization_id"] != organization_id or row["user_id"] != user_id:
-        return None
     return GSCState(row["organization_id"], row["user_id"], row["code_verifier"])
 
 
