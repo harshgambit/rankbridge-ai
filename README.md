@@ -226,3 +226,21 @@ must use a vetted OIDC authorization-code flow with PKCE, one-time state and
 nonce, secure HttpOnly/SameSite cookies, session rotation, CSRF defenses, issuer
 allowlisting and deployment-level HTTPS. The JWKS URL must be trusted operator
 configuration and must never be taken from an unverified token.
+
+
+## Search visibility imports (API)
+
+The API can import a Google Search Console performance CSV export into the
+authenticated workspace:
+
+- `POST /v1/visibility/import` with JSON fields `csv_text` and optional
+  `source_name` (maximum CSV payload: 1 MB).
+- `GET /v1/visibility` lists saved imports with pagination.
+- `GET /v1/visibility/{import_id}` retrieves one saved snapshot.
+
+Imports are stored with their organization ID and are isolated between tenants.
+The API validates and aggregates observed clicks, impressions, CTR and
+impression-weighted average position. This is a manual CSV workflow only;
+Google OAuth, automatic refresh and encrypted provider-token storage are not
+implemented yet. Imported Search Console metrics remain separate from
+RankBridge's heuristic audit score.
