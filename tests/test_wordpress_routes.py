@@ -17,6 +17,7 @@ ENCRYPTION_KEY = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
 def make_client(tmp_path, monkeypatch):
     monkeypatch.setenv("RANKBRIDGE_COOKIE_SECURE", "false")
     monkeypatch.setenv("RANKBRIDGE_TOKEN_ENCRYPTION_KEY", ENCRYPTION_KEY)
+    monkeypatch.setenv("RANKBRIDGE_WORDPRESS_STAGING_HOSTS", "example.com")
     monkeypatch.setattr(api, "validate_public_url", lambda url: url)
     application = api.create_app(
         api_key=API_KEY,
@@ -282,3 +283,22 @@ def test_wordpress_write_mode_rejects_administrator_capabilities(tmp_path, monke
             "SELECT 1 FROM wordpress_connections WHERE organization_id = ?",
             (organization_id,),
         ).fetchone() is None
+
+
+def test_wordpress_write_connection_is_blocked_without_staging_allowlist(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    _, session, cookies = browser_identity(client, "wp-staging-host-required")
+    monkeypatch.delenv("RANKBRIDGE_WORDPRESS_STAGING_HOSTS", raising=False)
+    response = client.post(
+        "/v1/integrations/wordpress/connect",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={
+            "site_url": "https://example.com",
+            "username": "restricted-editor",
+            "application_password": "restrictededitorpasswordlong",
+            "allow_writes": True,
+        },
+    )
+    assert response.status_code == 403
+    assert "staging hosts" in response.json()["detail"]
