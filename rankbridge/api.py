@@ -5305,9 +5305,9 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 )
                 mark_wordpress_post_lock_needs_reconciliation(
                     db, organization_id=principal.organization_id,
-                    site_url=connection.site_url, post_id=draft["post_id"],
+                    site_url=connection.site_url, post_id=execution["post_id"],
                     lock_token=lock_token,
-                    reason="WordPress update could not be verified; inspect the post manually.",
+                    reason="WordPress rollback could not be verified; inspect the post manually.",
                     now=_now(),
                 )
             raise HTTPException(
