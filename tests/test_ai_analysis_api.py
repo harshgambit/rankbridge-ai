@@ -149,3 +149,26 @@ def test_ai_analysis_provider_errors_are_sanitized(client, monkeypatch):
     )
     assert response.status_code == 502
     assert "provider secret" not in response.text
+
+
+def test_ai_analysis_api_rejects_uncompleted_audit(client):
+    insert_audit(client, audit_id="audit-no-report", completed=False)
+    response = client.post(
+        "/v1/audits/audit-no-report/analyze-ai",
+        headers={"Authorization": f"Bearer {API_KEY}"},
+    )
+    assert response.status_code == 409
+
+
+def test_ai_analysis_api_does_not_leak_provider_exception_details(client, monkeypatch):
+    import httpx
+    insert_audit(client, audit_id="audit-provider-failure")
+    def fail(report):
+        raise httpx.ConnectError("private endpoint token and details")
+    monkeypatch.setattr("rankbridge.ai_analysis.analyze_report_with_ai", fail)
+    response = client.post(
+        "/v1/audits/audit-provider-failure/analyze-ai",
+        headers={"Authorization": f"Bearer {API_KEY}"},
+    )
+    assert response.status_code == 502
+    assert "private endpoint" not in response.text
