@@ -53,11 +53,11 @@ def claim_next_job(
             (now, now),
         )
         db.execute(
-            """UPDATE audits SET status = 'cancelled', finished_at = ?, error = 'Cancelled by user.'
+            """UPDATE audits SET status = 'failed', finished_at = ?, error = 'Cancelled by user.'
                WHERE id IN (
                  SELECT audit_id FROM audit_queue
                  WHERE status = 'failed' AND cancel_requested = 1
-               ) AND status IN ('running', 'cancelling')""",
+               ) AND status = 'running'""",
             (now,),
         )
         db.execute(
@@ -179,7 +179,7 @@ def _finish_cancelled(db_path: str, audit_id: str, worker_id: str) -> None:
             (now, audit_id, worker_id),
         )
         db.execute(
-            "UPDATE audits SET status = 'cancelled', finished_at = ?, error = 'Cancelled by user.' WHERE id = ?",
+            "UPDATE audits SET status = 'failed', finished_at = ?, error = 'Cancelled by user.' WHERE id = ?",
             (now, audit_id),
         )
         db.commit()
@@ -210,7 +210,7 @@ def _finish_success(db_path: str, audit_id: str, worker_id: str, report_json: st
                 (now, audit_id, worker_id),
             )
             db.execute(
-                "UPDATE audits SET status = 'cancelled', finished_at = ?, error = 'Cancelled by user.' WHERE id = ?",
+                "UPDATE audits SET status = 'failed', finished_at = ?, error = 'Cancelled by user.' WHERE id = ?",
                 (now, audit_id),
             )
             db.commit()
@@ -261,7 +261,7 @@ def _finish_failure(
                 (now, audit_id, worker_id),
             )
             db.execute(
-                "UPDATE audits SET status = 'cancelled', finished_at = ?, error = 'Cancelled by user.' WHERE id = ?",
+                "UPDATE audits SET status = 'failed', finished_at = ?, error = 'Cancelled by user.' WHERE id = ?",
                 (now, audit_id),
             )
             db.commit()
