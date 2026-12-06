@@ -12,3 +12,10 @@ rankbridge-report.html
 
 *.sqlite3
 *.db
+
+.env
+.env.*
+!.env.example
+*.sqlite3
+*.db
+/data/
