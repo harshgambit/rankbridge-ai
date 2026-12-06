@@ -4,7 +4,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 from . import __version__
-from .crawler import SiteCrawler
+from .crawler import SiteCrawler, discover_sitemap
 from .analyzer import build_report
 from .report import write_html, write_json
 app = typer.Typer(help="Audit a website for technical SEO and answer-readiness signals.")
@@ -15,7 +15,9 @@ def audit(url: str, max_pages: int = typer.Option(30, min=1, max=500),
           max_depth: int = typer.Option(2, min=0, max=10), timeout: float = typer.Option(10.0, min=1, max=60)):
     """Crawl a site and export JSON and HTML reports."""
     try:
-        pages, skipped, notes = SiteCrawler(max_pages, max_depth, timeout).crawl(url)
+        sitemap_urls = discover_sitemap(url, timeout=timeout)
+        pages, skipped, notes = SiteCrawler(max_pages, max_depth, timeout).crawl(url, seed_urls=sitemap_urls)
+        notes.append(f"Seeded crawl with {len(sitemap_urls)} same-host sitemap URL(s).")
         report = build_report(url, pages, skipped, notes)
         write_json(report)
         write_html(report)
