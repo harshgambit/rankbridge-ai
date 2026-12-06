@@ -93,10 +93,50 @@ def analyze_page(url, status, html, response_headers=None):
     blocks = soup.find_all("script", attrs={"type": "application/ld+json"})
     for block in blocks:
         try:
-            json.loads(block.string or block.get_text())
+            payload = json.loads(block.string or block.get_text())
             page.json_ld_blocks += 1
         except (ValueError, TypeError):
             add("JSONLD_INVALID", "structured-data", "medium", "Invalid JSON-LD", "A JSON-LD block is not valid JSON.", "Fix JSON syntax and validate the schema type.")
+            continue
+
+        nodes = payload if isinstance(payload, list) else [payload]
+        expanded_nodes = []
+        for node in nodes:
+            if isinstance(node, dict) and isinstance(node.get("@graph"), list):
+                expanded_nodes.extend(item for item in node["@graph"] if isinstance(item, dict))
+            elif isinstance(node, dict):
+                expanded_nodes.append(node)
+
+        for node in expanded_nodes:
+            raw_type = node.get("@type")
+            types = raw_type if isinstance(raw_type, list) else [raw_type]
+            for schema_type in types:
+                if isinstance(schema_type, str) and schema_type.strip():
+                    if schema_type not in page.json_ld_types:
+                        page.json_ld_types.append(schema_type)
+
+            context = node.get("@context")
+            context_text = json.dumps(context).lower() if context is not None else ""
+            has_schema_context = "schema.org" in context_text
+            if not context or not raw_type:
+                missing = []
+                if not context:
+                    missing.append("@context")
+                if not raw_type:
+                    missing.append("@type")
+                add(
+                    "JSONLD_INCOMPLETE", "structured-data", "medium",
+                    "JSON-LD node is missing key schema properties",
+                    "A parsed JSON-LD object is missing " + " and ".join(missing) + ".",
+                    "Review the node against its intended Schema.org type; do not add a type that does not match the page content.",
+                )
+            elif not has_schema_context and isinstance(context, str) and context.startswith("http"):
+                add(
+                    "JSONLD_CONTEXT_UNRECOGNIZED", "structured-data", "low",
+                    "JSON-LD uses a non-Schema.org context",
+                    f"Detected JSON-LD context: {context}.",
+                    "Confirm that the vocabulary is intentional and supported by the consumers you target.",
+                )
 
     if not page.headings:
         add("AEO_HEADINGS_MISSING", "aeo", "medium", "No descriptive heading structure", "No H1-H3 headings found.", "Structure key topics with descriptive headings.")
