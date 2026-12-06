@@ -63,7 +63,7 @@ AEO heuristics are advisory, not a measure of whether an AI system will cite a p
 
 ## Project status
 
-RankBridge AI includes a Python CLI and SDK, bounded crawler, sitemap and robots diagnostics, deterministic technical SEO/AEO checks, JSON/HTML reports, preview-only remediation plans, JSON-LD structural analysis, an authenticated self-hosted FastAPI dashboard, organization-scoped API keys and activity history, durable SQLite-backed audit jobs with a dedicated worker, Google Search Console integration, and approval-controlled WordPress title/excerpt updates. It remains a self-hosted single-node product rather than production SaaS. JavaScript rendering, domain ownership verification, multi-host distributed workers, Bing Webmaster Tools, broader CMS adapters, billing and hosted SaaS operations remain planned.
+RankBridge AI includes a Python CLI and SDK, bounded crawler, sitemap and robots diagnostics, deterministic technical SEO/AEO checks, JSON/HTML reports, preview-only remediation plans, JSON-LD structural analysis, an authenticated self-hosted FastAPI dashboard, organization-scoped API keys and activity history, durable SQLite-backed audit jobs with a dedicated worker, Google Search Console integration, and approval-controlled WordPress title/excerpt updates. It remains a self-hosted single-node product rather than production SaaS. JavaScript rendering, DNS TXT verification, multi-host distributed workers, Bing Webmaster Tools, broader CMS adapters, billing and hosted SaaS operations remain planned.
 
 ## Development
 
@@ -435,7 +435,8 @@ The WordPress connect form is read-only by default. An operator can explicitly
 opt into restricted write mode only with a custom role that has
 `edit_posts` and `edit_published_posts`, but does not have publish, edit-other,
 delete, page-edit, upload or site-administration capabilities. Administrator accounts are
-rejected.
+rejected. The exact WordPress hostname must also be verified for the project via
+RankBridge's HTTPS file challenge before an approved draft can be applied.
 
 A draft must first be approved, then a user must separately confirm the
 per-action **Apply** operation. RankBridge updates only the post title and
