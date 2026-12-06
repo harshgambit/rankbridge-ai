@@ -2413,6 +2413,22 @@ class GSCAnalyticsCompare(GSCAnalyticsSync):
         return self
 
 
+class GSCScheduleCreate(BaseModel):
+    site_url: str = Field(min_length=1, max_length=2048)
+    dimension: Literal["query", "page"] = "query"
+    row_limit: int = Field(default=1000, ge=1, le=25000)
+    lookback_days: int = Field(default=28, ge=7, le=90)
+    frequency_hours: int = Field(default=24, ge=6, le=168)
+
+    @field_validator("site_url")
+    @classmethod
+    def normalize_site_url(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Search Console property is required.")
+        return normalized
+
+
 class WordPressDraftRequest(BaseModel):
     post_id: int = Field(ge=1)
     audit_id: str = Field(min_length=1, max_length=128)
@@ -3836,6 +3852,177 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             for row in rows
         ]
 
+    @app.get("/v1/integrations/google-search-console/schedules", dependencies=auth)
+    def list_gsc_schedules(principal: RequestPrincipal = Depends(authenticate)):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:read")
+        with _connect(db_path) as db:
+            rows = db.execute(
+                """SELECT id, site_url, dimension, row_limit, lookback_days,
+                          frequency_hours, enabled, next_run_at, last_run_at,
+                          last_error, created_at, updated_at
+                   FROM gsc_sync_schedules WHERE organization_id = ?
+                   ORDER BY created_at DESC""",
+                (principal.organization_id,),
+            ).fetchall()
+        return [
+            {**dict(row), "enabled": bool(row["enabled"])}
+            for row in rows
+        ]
+
+    @app.post("/v1/integrations/google-search-console/schedules", status_code=201, dependencies=auth)
+    def create_gsc_schedule(
+        payload: GSCScheduleCreate,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        settings = gsc_settings()
+        from .google_search_console import get_gsc_refresh_token
+        now = _now()
+        with _connect(db_path) as db:
+            token = get_gsc_refresh_token(
+                db, organization_id=principal.organization_id,
+                encryption_key=settings["encryption_key"],
+            )
+            if token is None:
+                raise HTTPException(status_code=404, detail="Google Search Console is not connected.")
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                """SELECT id, enabled FROM gsc_sync_schedules
+                   WHERE organization_id = ? AND site_url = ? AND dimension = ?""",
+                (principal.organization_id, payload.site_url, payload.dimension),
+            ).fetchone()
+            max_schedules = max(1, min(
+                50, int(os.getenv("RANKBRIDGE_TENANT_MAX_GSC_SCHEDULES", "5"))
+            ))
+            active_schedules = db.execute(
+                "SELECT COUNT(*) FROM gsc_sync_schedules WHERE organization_id = ? AND enabled = 1",
+                (principal.organization_id,),
+            ).fetchone()[0]
+            if (existing is None or not existing["enabled"]) and active_schedules >= max_schedules:
+                raise HTTPException(
+                    status_code=429,
+                    detail="This workspace has reached its active Search Console schedule limit.",
+                )
+            schedule_id = existing["id"] if existing else str(uuid.uuid4())
+            if existing:
+                db.execute(
+                    """UPDATE gsc_sync_schedules
+                       SET row_limit = ?, lookback_days = ?, frequency_hours = ?,
+                           enabled = 1, next_run_at = ?, last_error = NULL,
+                           worker_id = NULL, lease_expires_at = NULL,
+                           updated_at = ? WHERE id = ? AND organization_id = ?""",
+                    (payload.row_limit, payload.lookback_days, payload.frequency_hours,
+                     now, now, schedule_id, principal.organization_id),
+                )
+            else:
+                db.execute(
+                    """INSERT INTO gsc_sync_schedules
+                       (id, organization_id, site_url, dimension, row_limit,
+                        lookback_days, frequency_hours, enabled, next_run_at,
+                        created_by_user_id, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)""",
+                    (schedule_id, principal.organization_id, payload.site_url,
+                     payload.dimension, payload.row_limit, payload.lookback_days,
+                     payload.frequency_hours, now, principal.actor_user_id, now, now),
+                )
+            record_tenant_event(
+                db, principal, action="integration.google_search_console.schedule_created",
+                resource_type="gsc_schedule", resource_id=schedule_id,
+                metadata={"site_url": payload.site_url, "dimension": payload.dimension,
+                          "frequency_hours": payload.frequency_hours},
+            )
+            row = db.execute(
+                """SELECT id, site_url, dimension, row_limit, lookback_days,
+                          frequency_hours, enabled, next_run_at, last_run_at,
+                          last_error, created_at, updated_at
+                   FROM gsc_sync_schedules WHERE id = ? AND organization_id = ?""",
+                (schedule_id, principal.organization_id),
+            ).fetchone()
+        result = dict(row)
+        result["enabled"] = bool(result["enabled"])
+        return result
+
+    @app.post("/v1/integrations/google-search-console/schedules/{schedule_id}/pause", dependencies=auth)
+    def pause_gsc_schedule(
+        schedule_id: str, principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        with _connect(db_path) as db:
+            cursor = db.execute(
+                """UPDATE gsc_sync_schedules SET enabled = 0, updated_at = ?
+                   WHERE id = ? AND organization_id = ?""",
+                (_now(), schedule_id, principal.organization_id),
+            )
+            if cursor.rowcount != 1:
+                raise HTTPException(status_code=404, detail="Search Console schedule not found.")
+            record_tenant_event(
+                db, principal, action="integration.google_search_console.schedule_paused",
+                resource_type="gsc_schedule", resource_id=schedule_id,
+            )
+        return {"id": schedule_id, "enabled": False}
+
+    @app.post("/v1/integrations/google-search-console/schedules/{schedule_id}/resume", dependencies=auth)
+    def resume_gsc_schedule(
+        schedule_id: str, principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        now = _now()
+        with _connect(db_path) as db:
+            active = db.execute(
+                "SELECT COUNT(*) FROM gsc_sync_schedules WHERE organization_id = ? AND enabled = 1",
+                (principal.organization_id,),
+            ).fetchone()[0]
+            current = db.execute(
+                "SELECT enabled FROM gsc_sync_schedules WHERE id = ? AND organization_id = ?",
+                (schedule_id, principal.organization_id),
+            ).fetchone()
+            if current is None:
+                raise HTTPException(status_code=404, detail="Search Console schedule not found.")
+            max_schedules = max(1, min(
+                50, int(os.getenv("RANKBRIDGE_TENANT_MAX_GSC_SCHEDULES", "5"))
+            ))
+            if not current["enabled"] and active >= max_schedules:
+                raise HTTPException(
+                    status_code=429,
+                    detail="This workspace has reached its active Search Console schedule limit.",
+                )
+            cursor = db.execute(
+                """UPDATE gsc_sync_schedules
+                   SET enabled = 1, next_run_at = ?, last_error = NULL, updated_at = ?
+                   WHERE id = ? AND organization_id = ?""",
+                (now, now, schedule_id, principal.organization_id),
+            )
+            if cursor.rowcount != 1:
+                raise HTTPException(status_code=404, detail="Search Console schedule not found.")
+            record_tenant_event(
+                db, principal, action="integration.google_search_console.schedule_resumed",
+                resource_type="gsc_schedule", resource_id=schedule_id,
+            )
+        return {"id": schedule_id, "enabled": True, "next_run_at": now}
+
+    @app.delete("/v1/integrations/google-search-console/schedules/{schedule_id}", status_code=204, dependencies=auth)
+    def delete_gsc_schedule(
+        schedule_id: str, principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        with _connect(db_path) as db:
+            cursor = db.execute(
+                "DELETE FROM gsc_sync_schedules WHERE id = ? AND organization_id = ?",
+                (schedule_id, principal.organization_id),
+            )
+            if cursor.rowcount != 1:
+                raise HTTPException(status_code=404, detail="Search Console schedule not found.")
+            record_tenant_event(
+                db, principal, action="integration.google_search_console.schedule_deleted",
+                resource_type="gsc_schedule", resource_id=schedule_id,
+            )
+        return None
+
     @app.delete("/v1/integrations/google-search-console", dependencies=auth)
     def gsc_disconnect(principal: RequestPrincipal = Depends(authenticate)):
         require_browser_principal(principal)
@@ -3869,6 +4056,13 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         with _connect(db_path) as db:
             removed = disconnect_gsc(db, organization_id=principal.organization_id)
             if removed:
+                db.execute(
+                    """UPDATE gsc_sync_schedules
+                       SET enabled = 0, last_error = 'Google Search Console disconnected.',
+                           worker_id = NULL, lease_expires_at = NULL, updated_at = ?
+                       WHERE organization_id = ?""",
+                    (_now(), principal.organization_id),
+                )
                 record_tenant_event(
                     db, principal, action="integration.google_search_console.disconnected",
                     resource_type="integration", resource_id="google_search_console",

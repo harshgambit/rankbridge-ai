@@ -71,6 +71,27 @@ def initialize_gsc_schema(db: sqlite3.Connection) -> None:
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS gsc_sync_schedules (
+            id TEXT PRIMARY KEY,
+            organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+            site_url TEXT NOT NULL,
+            dimension TEXT NOT NULL CHECK(dimension IN ('query', 'page')),
+            row_limit INTEGER NOT NULL CHECK(row_limit BETWEEN 1 AND 25000),
+            lookback_days INTEGER NOT NULL CHECK(lookback_days BETWEEN 7 AND 90),
+            frequency_hours INTEGER NOT NULL CHECK(frequency_hours BETWEEN 6 AND 168),
+            enabled INTEGER NOT NULL DEFAULT 1,
+            next_run_at TEXT NOT NULL,
+            last_run_at TEXT,
+            last_error TEXT,
+            worker_id TEXT,
+            lease_expires_at TEXT,
+            created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(organization_id, site_url, dimension)
+        );
+        CREATE INDEX IF NOT EXISTS idx_gsc_sync_schedules_due
+            ON gsc_sync_schedules(enabled, next_run_at);
     """)
 
 

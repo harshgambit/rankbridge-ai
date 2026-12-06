@@ -1,6 +1,7 @@
 import base64
 import json
 import secrets
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from fastapi.testclient import TestClient
@@ -308,3 +309,243 @@ def test_gsc_period_comparison_emits_conservative_review_signals(tmp_path, monke
     assert ("disappeared-query", "dimension_disappeared") in signal_types
     assert ("new-query", "new_visibility") in signal_types
     assert "not proof of a cause" in comparison["review_signal_note"]
+
+
+
+def test_gsc_schedule_crud_and_scheduled_sync_worker(tmp_path, monkeypatch):
+    client = configured_client(tmp_path, monkeypatch)
+    organization_id, session, cookies = create_connected_session(client, subject="scheduled-sync")
+
+    created = client.post(
+        "/v1/integrations/google-search-console/schedules",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={
+            "site_url": "https://example.com/",
+            "dimension": "query",
+            "row_limit": 100,
+            "lookback_days": 28,
+            "frequency_hours": 24,
+        },
+    )
+    assert created.status_code == 201
+    schedule = created.json()
+    assert schedule["enabled"] is True
+    assert schedule["dimension"] == "query"
+    assert schedule["lookback_days"] == 28
+
+    listing = client.get(
+        "/v1/integrations/google-search-console/schedules", cookies=cookies,
+    )
+    assert listing.status_code == 200
+    assert len(listing.json()) == 1
+    assert listing.json()[0]["id"] == schedule["id"]
+
+    def fake_post(url, **kwargs):
+        if url == "https://oauth2.googleapis.com/token":
+            return SimpleNamespace(
+                raise_for_status=lambda: None,
+                json=lambda: {"access_token": "scheduled-access-token"},
+            )
+        assert url.endswith("/searchAnalytics/query")
+        assert kwargs["headers"]["Authorization"] == "Bearer scheduled-access-token"
+        assert kwargs["json"]["dimensions"] == ["date", "query"]
+        return SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"rows": [
+                {"keys": ["2026-12-01", "rankbridge"], "clicks": 7,
+                 "impressions": 70, "ctr": 0.1, "position": 3.0},
+            ]},
+        )
+
+    def fake_get(url, **kwargs):
+        assert url.endswith("/sites")
+        return SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"siteEntry": [
+                {"siteUrl": "https://example.com/", "permissionLevel": "siteOwner"}
+            ]},
+        )
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx, "get", fake_get)
+    from rankbridge.gsc_scheduler import process_due_gsc_schedules
+    now = datetime.now(timezone.utc) + timedelta(minutes=1)
+    attempted = process_due_gsc_schedules(
+        client.app.state.database_path, worker_id="scheduled-worker", now=now,
+    )
+    assert attempted == 1
+
+    with api._connect(client.app.state.database_path) as db:
+        sync = db.execute(
+            "SELECT organization_id, site_url, report_json FROM gsc_syncs"
+        ).fetchone()
+        stored_schedule = db.execute(
+            "SELECT enabled, last_run_at, next_run_at, last_error, worker_id "
+            "FROM gsc_sync_schedules WHERE id = ?",
+            (schedule["id"],),
+        ).fetchone()
+        event = db.execute(
+            """SELECT action, resource_type FROM tenant_audit_events
+               WHERE action = 'integration.google_search_console.scheduled_synced'"""
+        ).fetchone()
+    assert sync["organization_id"] == organization_id
+    assert sync["site_url"] == "https://example.com/"
+    assert json.loads(sync["report_json"])["clicks"] == 7
+    assert stored_schedule["enabled"] == 1
+    assert stored_schedule["last_run_at"] is not None
+    assert stored_schedule["last_error"] is None
+    assert stored_schedule["worker_id"] is None
+    assert event["resource_type"] == "gsc_sync"
+
+    paused = client.post(
+        f"/v1/integrations/google-search-console/schedules/{schedule['id']}/pause",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert paused.status_code == 200
+    assert paused.json()["enabled"] is False
+    resumed = client.post(
+        f"/v1/integrations/google-search-console/schedules/{schedule['id']}/resume",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert resumed.status_code == 200
+    assert resumed.json()["enabled"] is True
+    deleted = client.delete(
+        f"/v1/integrations/google-search-console/schedules/{schedule['id']}",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert deleted.status_code == 204
+
+
+def test_gsc_disconnect_pauses_schedules(tmp_path, monkeypatch):
+    client = configured_client(tmp_path, monkeypatch)
+    organization_id, session, cookies = create_connected_session(client, subject="disconnect-schedule")
+    created = client.post(
+        "/v1/integrations/google-search-console/schedules",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"site_url": "https://example.com/"},
+    )
+    assert created.status_code == 201
+    schedule_id = created.json()["id"]
+    monkeypatch.setattr(
+        httpx, "post",
+        lambda url, **kwargs: SimpleNamespace(raise_for_status=lambda: None),
+    )
+    disconnected = client.delete(
+        "/v1/integrations/google-search-console",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert disconnected.status_code == 200
+    with api._connect(client.app.state.database_path) as db:
+        row = db.execute(
+            "SELECT enabled, last_error FROM gsc_sync_schedules WHERE id = ?",
+            (schedule_id,),
+        ).fetchone()
+    assert row["enabled"] == 0
+    assert row["last_error"] == "Google Search Console disconnected."
+
+
+
+def test_gsc_schedule_limit_is_tenant_scoped_and_updates_existing_schedule(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_TENANT_MAX_GSC_SCHEDULES", "1")
+    client = configured_client(tmp_path, monkeypatch)
+    _, session, cookies = create_connected_session(client, subject="schedule-limit")
+    first = client.post(
+        "/v1/integrations/google-search-console/schedules",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"site_url": "https://example.com/", "dimension": "query"},
+    )
+    assert first.status_code == 201
+    updated = client.post(
+        "/v1/integrations/google-search-console/schedules",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={
+            "site_url": "https://example.com/", "dimension": "query",
+            "frequency_hours": 48,
+        },
+    )
+    assert updated.status_code == 201
+    assert updated.json()["id"] == first.json()["id"]
+    assert updated.json()["frequency_hours"] == 48
+    limited = client.post(
+        "/v1/integrations/google-search-console/schedules",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"site_url": "https://another.example/", "dimension": "page"},
+    )
+    assert limited.status_code == 429
+
+    paused = client.post(
+        f"/v1/integrations/google-search-console/schedules/{first.json()['id']}/pause",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert paused.status_code == 200
+    second = client.post(
+        "/v1/integrations/google-search-console/schedules",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"site_url": "https://another.example/", "dimension": "page"},
+    )
+    assert second.status_code == 201
+    resume_over_limit = client.post(
+        f"/v1/integrations/google-search-console/schedules/{first.json()['id']}/resume",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert resume_over_limit.status_code == 429
+
+
+
+def test_scheduled_gsc_sync_revalidates_owner_access_and_retries_safely(tmp_path, monkeypatch):
+    client = configured_client(tmp_path, monkeypatch)
+    _, session, cookies = create_connected_session(client, subject="scheduled-non-owner")
+    created = client.post(
+        "/v1/integrations/google-search-console/schedules",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"site_url": "https://example.com/"},
+    )
+    assert created.status_code == 201
+    schedule_id = created.json()["id"]
+
+    monkeypatch.setattr(
+        httpx, "post",
+        lambda url, **kwargs: SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"access_token": "scheduled-access-token"},
+        ),
+    )
+    monkeypatch.setattr(
+        httpx, "get",
+        lambda url, **kwargs: SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"siteEntry": [
+                {"siteUrl": "https://example.com/", "permissionLevel": "siteFullUser"}
+            ]},
+        ),
+    )
+    from rankbridge.gsc_scheduler import process_due_gsc_schedules
+    now = datetime.now(timezone.utc) + timedelta(minutes=1)
+    assert process_due_gsc_schedules(
+        client.app.state.database_path, worker_id="non-owner-worker", now=now,
+    ) == 1
+    with api._connect(client.app.state.database_path) as db:
+        sync_count = db.execute("SELECT COUNT(*) FROM gsc_syncs").fetchone()[0]
+        schedule = db.execute(
+            "SELECT last_error, worker_id, next_run_at FROM gsc_sync_schedules WHERE id = ?",
+            (schedule_id,),
+        ).fetchone()
+    assert sync_count == 0
+    assert schedule["last_error"] == (
+        "Scheduled Search Console sync failed; check property access and integration settings."
+    )
+    assert schedule["worker_id"] is None
+    assert datetime.fromisoformat(schedule["next_run_at"]) > now

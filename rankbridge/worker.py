@@ -493,6 +493,7 @@ def run_worker() -> None:
     max_concurrent = max(1, int(os.getenv("RANKBRIDGE_TENANT_MAX_CONCURRENT_AUDITS", "1")))
     print("RankBridge audit worker started.")
     last_retention_run = 0.0
+    last_gsc_schedule_run = 0.0
     while True:
         try:
             now_monotonic = time.monotonic()
@@ -505,6 +506,12 @@ def run_worker() -> None:
                         f"{pruned['activity_events_deleted']} activity events."
                     )
                 last_retention_run = now_monotonic
+            if now_monotonic - last_gsc_schedule_run >= 60:
+                from .gsc_scheduler import process_due_gsc_schedules
+                processed_schedules = process_due_gsc_schedules(db_path, worker_id=worker_id)
+                if processed_schedules:
+                    print(f"RankBridge processed {processed_schedules} scheduled Search Console sync(s).")
+                last_gsc_schedule_run = now_monotonic
             worked = process_next_job(
                 db_path, worker_id=worker_id, lease_seconds=lease_seconds,
                 max_concurrent_per_tenant=max_concurrent,

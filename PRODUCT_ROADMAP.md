@@ -52,7 +52,7 @@ finding references, endpoint transport policy and evidence limits.
 - [x] On-demand period-over-period comparison for clicks, impressions, CTR and average position.
 - [x] Conservative, threshold-based review signals for significant Search Console changes.
 - [x] User-controlled refresh and provider-side refresh-token revocation.
-- [ ] Scheduled refresh.
+- [x] Tenant-scoped scheduled Search Console refresh with pause/resume/delete, owner revalidation and bounded worker processing.
 - [ ] Bing Webmaster Tools integration where supported.
 
 Observed Search Console metrics remain separate from crawler-derived heuristic

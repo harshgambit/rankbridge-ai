@@ -373,7 +373,9 @@
         : "Google is connected, but no owner-level properties are available for syncing.";
       $("#gsc-sync-button").disabled = ownerProperties.length === 0;
       $("#gsc-compare-button").disabled = ownerProperties.length === 0;
+      $("#gsc-schedule-submit").disabled = ownerProperties.length === 0;
       await loadGscSyncHistory();
+      await loadGscSchedules();
     } catch (error) {
       $("#gsc-connected").hidden = true;
       $("#gsc-connect-button").textContent = "Connect Google Search Console";
@@ -495,6 +497,79 @@
         if (report.possibly_truncated) {
           card.append(node("p", "visibility-warning", "Result reached the requested row limit; consider a narrower date range."));
         }
+        root.append(card);
+      });
+    } catch (error) {
+      showMessage("#gsc-message", error.message, true);
+    }
+  }
+
+  async function loadGscSchedules() {
+    const root = $("#gsc-schedules-list");
+    try {
+      const schedules = await request("/v1/integrations/google-search-console/schedules");
+      root.replaceChildren();
+      if (!schedules.length) {
+        root.append(node("p", "empty-state", "No automatic refresh schedules yet."));
+        return;
+      }
+      schedules.forEach((schedule) => {
+        const card = node("article", "visibility-card");
+        const heading = node("div", "visibility-card-heading");
+        heading.append(
+          node("strong", "", schedule.site_url),
+          node("span", schedule.enabled ? "badge badge-success" : "badge",
+            schedule.enabled ? "Active" : "Paused")
+        );
+        card.append(heading);
+        card.append(node("p", "muted",
+          schedule.dimension + " · every " + schedule.frequency_hours +
+          " hours · last " + schedule.lookback_days + " days"));
+        card.append(node("p", "muted",
+          "Next run: " + new Date(schedule.next_run_at).toLocaleString()));
+        if (schedule.last_run_at) {
+          card.append(node("p", "muted",
+            "Last successful sync: " + new Date(schedule.last_run_at).toLocaleString()));
+        }
+        if (schedule.last_error) {
+          card.append(node("p", "error", schedule.last_error));
+        }
+        const actions = node("div", "card-actions");
+        const toggle = node("button", "button-secondary",
+          schedule.enabled ? "Pause" : "Resume");
+        toggle.type = "button";
+        toggle.addEventListener("click", async () => {
+          toggle.disabled = true;
+          try {
+            await request(
+              "/v1/integrations/google-search-console/schedules/" +
+                encodeURIComponent(schedule.id) + (schedule.enabled ? "/pause" : "/resume"),
+              {method: "POST"}
+            );
+            await loadGscSchedules();
+          } catch (error) {
+            showMessage("#gsc-message", error.message, true);
+            toggle.disabled = false;
+          }
+        });
+        const remove = node("button", "button-secondary", "Delete");
+        remove.type = "button";
+        remove.addEventListener("click", async () => {
+          remove.disabled = true;
+          try {
+            await request(
+              "/v1/integrations/google-search-console/schedules/" +
+                encodeURIComponent(schedule.id),
+              {method: "DELETE"}
+            );
+            await loadGscSchedules();
+          } catch (error) {
+            showMessage("#gsc-message", error.message, true);
+            remove.disabled = false;
+          }
+        });
+        actions.append(toggle, remove);
+        card.append(actions);
         root.append(card);
       });
     } catch (error) {
@@ -1042,6 +1117,31 @@
       renderGscComparison(comparison);
       showMessage("#gsc-message", "Compared the selected period with the previous " +
         "equal-length period.");
+    } catch (error) {
+      showMessage("#gsc-message", error.message, true);
+    } finally {
+      button.disabled = $("#gsc-property").selectedOptions.length === 0 ||
+        $("#gsc-property").selectedOptions[0].disabled;
+    }
+  });
+
+  $("#gsc-schedule-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = $("#gsc-schedule-submit");
+    button.disabled = true;
+    try {
+      await request("/v1/integrations/google-search-console/schedules", {
+        method: "POST",
+        body: JSON.stringify({
+          site_url: $("#gsc-property").value,
+          dimension: $("#gsc-dimension").value,
+          row_limit: 1000,
+          lookback_days: Number($("#gsc-schedule-lookback").value),
+          frequency_hours: Number($("#gsc-schedule-frequency").value)
+        })
+      });
+      showMessage("#gsc-message", "Automatic Search Console refresh is enabled.");
+      await loadGscSchedules();
     } catch (error) {
       showMessage("#gsc-message", error.message, true);
     } finally {
