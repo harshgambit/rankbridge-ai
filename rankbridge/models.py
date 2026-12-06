@@ -26,6 +26,7 @@ class PageResult(BaseModel):
     internal_link_urls: list[str] = Field(default_factory=list)
     images_missing_alt: int = 0
     json_ld_blocks: int = 0
+    json_ld_types: list[str] = Field(default_factory=list)
     findings: list[Finding] = Field(default_factory=list)
 
 
