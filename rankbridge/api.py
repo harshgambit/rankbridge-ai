@@ -4019,6 +4019,13 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         with _connect(db_path) as db:
             removed = disconnect_gsc(db, organization_id=principal.organization_id)
             if removed:
+                db.execute(
+                    """UPDATE gsc_sync_schedules
+                       SET enabled = 0, last_error = 'Google Search Console disconnected.',
+                           worker_id = NULL, lease_expires_at = NULL, updated_at = ?
+                       WHERE organization_id = ?""",
+                    (_now(), principal.organization_id),
+                )
                 record_tenant_event(
                     db, principal, action="integration.google_search_console.disconnected",
                     resource_type="integration", resource_id="google_search_console",
