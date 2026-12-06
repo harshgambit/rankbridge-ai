@@ -117,9 +117,13 @@ class SiteCrawler:
         robots = RobotFileParser()
         robots_url = f"{origin.scheme}://{origin.netloc}/robots.txt"
         try:
-            rr = httpx.get(robots_url, timeout=self.timeout,
-                          headers={"User-Agent": AGENT}, follow_redirects=False)
-            robots.parse(rr.text.splitlines() if rr.status_code == 200 else [])
+            with httpx.stream("GET", robots_url, timeout=self.timeout,
+                              headers={"User-Agent": AGENT}, follow_redirects=False) as rr:
+                if rr.status_code == 200:
+                    robots_payload = _read_limited(rr, 256_000)
+                    robots.parse(robots_payload.decode("utf-8", errors="replace").splitlines())
+                else:
+                    robots.parse([])
         except httpx.HTTPError:
             # If robots.txt cannot be retrieved, record the uncertainty and use
             # the standard parser's permissive empty-rules behavior.
@@ -154,7 +158,7 @@ class SiteCrawler:
                             notes.append(f"Skipped redirect response for {url}; redirects are not followed.")
                             continue
                         if response.status_code != 200:
-                            pages.append({"url": url, "status": response.status_code, "html": ""})
+                            pages.append({"url": url, "status": response.status_code, "html": "", "headers": dict(response.headers)})
                             continue
                         content_type = response.headers.get("content-type", "").lower()
                         if "text/html" not in content_type and "application/xhtml+xml" not in content_type:
@@ -162,7 +166,7 @@ class SiteCrawler:
                             continue
                         payload = _read_limited(response, self.max_bytes)
                     html = payload.decode("utf-8", errors="replace")
-                    pages.append({"url": url, "status": 200, "html": html})
+                    pages.append({"url": url, "status": 200, "html": html, "headers": dict(response.headers)})
                     if depth < self.max_depth:
                         soup = BeautifulSoup(html, "html.parser")
                         for anchor in soup.select("a[href]"):
