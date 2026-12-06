@@ -33,6 +33,7 @@ The audit writes `rankbridge-report.json` and `rankbridge-report.html`. The fixe
 - Missing H1 headings and basic heading structure
 - Images with missing or empty alt attributes
 - Internal links and main-content landmark presence
+- Confirmed broken internal links when the destination was also fetched and returned HTTP 4xx/5xx (unfetched links are not guessed to be broken)
 - Robots meta `noindex` directives
 - HTTP `X-Robots-Tag: noindex` response headers
 - Report section separating crawl permission, sitemap coverage, redirect observations, canonical signals, and noindex directives
@@ -60,7 +61,7 @@ AEO heuristics are advisory, not a measure of whether an AI system will cite a p
 
 ## Project status
 
-Early MVP: Python CLI, crawler, sitemap seeding, deterministic audit engine, JSON/HTML reporting, preview-only fix planner, site-wide duplicate metadata detection, canonical URL checks, response-header preservation, `X-Robots-Tag` indexability checks, sitemap coverage, robots exclusions, and redirect response reporting. JavaScript rendering, authenticated API, hosted dashboard, CMS integrations, approved fix execution, historical monitoring, and MCP server are planned—not yet implemented.
+Early MVP: Python CLI, crawler, sitemap seeding, deterministic audit engine, JSON/HTML reporting, preview-only fix planner, site-wide duplicate metadata detection, canonical URL checks, response-header preservation, `X-Robots-Tag` indexability checks, sitemap coverage, robots exclusions, redirect response reporting, and evidence-based broken internal-link detection. JavaScript rendering, authenticated API, hosted dashboard, CMS integrations, approved fix execution, historical monitoring, and MCP server are planned—not yet implemented.
 
 ## Development
 
