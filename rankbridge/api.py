@@ -2465,7 +2465,10 @@ class WordPressLockResolution(BaseModel):
     @field_validator("comment")
     @classmethod
     def normalize_comment(cls, value: str) -> str:
-        return value.strip()
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("A manual review comment is required.")
+        return normalized
 
 
 
@@ -2516,10 +2519,7 @@ class FixDecisionUpdate(BaseModel):
     @field_validator("comment")
     @classmethod
     def normalize_comment(cls, value: str) -> str:
-        normalized = value.strip()
-        if not normalized:
-            raise ValueError("A manual review comment is required.")
-        return normalized
+        return value.strip()
 
 
 class AuditRead(BaseModel):
