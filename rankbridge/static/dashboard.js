@@ -373,6 +373,7 @@
         : "Google is connected, but no owner-level properties are available for syncing.";
       $("#gsc-sync-button").disabled = ownerProperties.length === 0;
       $("#gsc-compare-button").disabled = ownerProperties.length === 0;
+      $("#gsc-schedule-submit").disabled = ownerProperties.length === 0;
       await loadGscSyncHistory();
       await loadGscSchedules();
     } catch (error) {
