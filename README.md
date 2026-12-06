@@ -457,7 +457,8 @@ be recovered after a process crash; failed attempts are retried up to three
 times before the audit is marked failed.
 
 Docker Compose starts both `rankbridge` and `rankbridge-worker` against the
-same persistent volume. For local development, run `rankbridge-api` and
-`rankbridge-worker` in separate terminals. This is a single-node SQLite queue,
+same persistent volume. For local development, start `rankbridge-api` first, then run
+`rankbridge-worker` in a second terminal (both inherit the same
+`RANKBRIDGE_DATABASE_PATH`). This is a single-node SQLite queue,
 not a horizontally scalable multi-host queue; use a managed queue/database
 architecture before running multiple worker hosts.
