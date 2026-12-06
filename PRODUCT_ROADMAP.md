@@ -51,13 +51,25 @@ finding references, endpoint transport policy and evidence limits.
 Acceptance: verified property ownership, tenant-scoped credentials, token
 encryption, consent, rate limits and integration tests using mocked providers.
 
-## Phase 3 — SaaS identity and tenant security
+## Phase 3 — SaaS identity and tenant security (foundation started)
 
-- Organizations, users, memberships, invitations and roles.
-- Per-tenant API keys with hashes at rest, scoped permissions and rotation.
-- Tenant-scoped database queries and authorization on every resource.
-- Domain verification via DNS TXT and/or controlled file token.
-- Audit logs, quotas, abuse controls, backups and deletion/export workflows.
+- [x] SQLite schema for organizations, external-identity users, memberships,
+  scoped API keys and tenant audit events.
+- [x] Organization owner membership bootstrap from a verified identity-provider
+  subject (authentication itself is not implemented here).
+- [x] Random per-tenant API key issuance, SHA-256 hash-at-rest, scope validation,
+  expiry checks, last-used tracking and organization-bound revocation.
+- [x] Additive project organization ownership column; existing legacy projects
+  remain unassigned rather than being silently assigned to a tenant.
+- [ ] Integrate tenant-key authentication and enforce organization scoping on
+  every project, audit, history and dashboard route.
+- [ ] Select and integrate a real OIDC identity provider, sessions and invitations.
+- [ ] Domain verification via DNS TXT and/or controlled file token.
+- [ ] Quotas, abuse controls, backups and deletion/export workflows.
+
+**Security boundary:** the new primitives are not yet wired into the public API.
+The existing single-operator API remains single-operator; do not expose it as a
+multi-tenant SaaS service until route-level authorization and isolation tests pass.
 
 Do not expose the current single-operator API as a public SaaS before this phase
 is complete and independently security-reviewed.
