@@ -70,7 +70,6 @@ def analyze_page(url, status, html, response_headers=None):
             "Verify whether this URL should be excluded from indexing before changing the server or CDN header.")
 
     blocks = soup.find_all("script", attrs={"type": "application/ld+json"})
-    page.json_ld_blocks = 0
     for block in blocks:
         try:
             json.loads(block.string or block.get_text())
@@ -100,24 +99,31 @@ def _add_duplicate_findings(pages):
             value = getattr(page, attribute).strip()
             if page.status_code == 200 and value:
                 groups[value.casefold()].append(page)
-        for value, matches in groups.items():
+        for matches in groups.values():
             if len(matches) < 2:
                 continue
             urls = [item.url for item in matches]
             for page in matches:
                 page.findings.append(Finding(
-                    code=code,
-                    category="seo",
-                    severity="medium",
-                    title=label,
+                    code=code, category="seo", severity="medium", title=label,
                     detail=f"Same {attribute} appears on {len(matches)} crawled pages: " + ", ".join(urls[:5]),
-                    recommendation=recommendation,
-                    url=page.url,
+                    recommendation=recommendation, url=page.url,
                 ))
 
 
-def build_report(target, crawled, skipped, notes):
+def build_report(target, crawled, skipped, notes, sitemap_urls=None, diagnostics=None):
     pages = [analyze_page(p["url"], p["status"], p["html"], p.get("headers", {})) for p in crawled]
     _add_duplicate_findings(pages)
-    return AuditReport(target=target, pages_crawled=len(pages), pages_skipped=skipped,
-                       findings=[f for p in pages for f in p.findings], pages=pages, notes=notes)
+    sitemap_urls = list(dict.fromkeys(sitemap_urls or []))
+    crawled_urls = {p.url for p in pages}
+    sitemap_crawled = [url for url in sitemap_urls if url in crawled_urls]
+    sitemap_not_crawled = [url for url in sitemap_urls if url not in crawled_urls]
+    diagnostics = diagnostics or {}
+    return AuditReport(
+        target=target, pages_crawled=len(pages), pages_skipped=skipped,
+        sitemap_urls_discovered=len(sitemap_urls), sitemap_urls_crawled=len(sitemap_crawled),
+        sitemap_urls_not_crawled=sitemap_not_crawled,
+        robots_blocked_urls=diagnostics.get("robots_blocked_urls", []),
+        redirect_responses=diagnostics.get("redirect_responses", []),
+        findings=[f for p in pages for f in p.findings], pages=pages, notes=notes,
+    )
