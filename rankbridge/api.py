@@ -229,6 +229,7 @@ def _initialize_database(db_path: str) -> None:
                 timeout REAL NOT NULL,
                 status TEXT NOT NULL CHECK(status IN ('queued', 'running', 'completed', 'failed')),
                 attempt_count INTEGER NOT NULL DEFAULT 0,
+                cancel_requested INTEGER NOT NULL DEFAULT 0,
                 worker_id TEXT,
                 lease_expires_at TEXT,
                 created_at TEXT NOT NULL,
@@ -238,6 +239,9 @@ def _initialize_database(db_path: str) -> None:
             CREATE INDEX IF NOT EXISTS idx_audit_queue_status_created
                 ON audit_queue(status, created_at ASC);
         """)
+        queue_columns = {row["name"] for row in db.execute("PRAGMA table_info(audit_queue)")}
+        if "cancel_requested" not in queue_columns:
+            db.execute("ALTER TABLE audit_queue ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0")
         db.execute(
             """INSERT OR IGNORE INTO audit_queue
                (audit_id, max_pages, max_depth, timeout, status, attempt_count,
