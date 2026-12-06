@@ -1,0 +1,82 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from rankbridge import api
+from rankbridge.models import AuditReport
+
+
+API_KEY = "test-api-key-with-at-least-24-characters"
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(api, "validate_public_url", lambda value: value)
+    application = api.create_app(
+        api_key=API_KEY,
+        database_path=str(tmp_path / "rankbridge-test.sqlite3"),
+    )
+    return TestClient(application)
+
+
+def headers():
+    return {"Authorization": f"Bearer {API_KEY}"}
+
+
+def test_health_is_public_and_auth_is_required(client):
+    assert client.get("/health").status_code == 200
+    assert client.get("/v1/projects").status_code == 401
+
+
+def test_create_and_list_projects(client):
+    response = client.post(
+        "/v1/projects",
+        headers=headers(),
+        json={"name": "My website", "base_url": "https://example.com"},
+    )
+    assert response.status_code == 201
+    project = response.json()
+    assert project["name"] == "My website"
+
+    listing = client.get("/v1/projects", headers=headers())
+    assert listing.status_code == 200
+    assert listing.json()[0]["id"] == project["id"]
+
+
+def test_audit_job_is_persisted_and_report_can_be_retrieved(client, monkeypatch):
+    def fake_audit_site(target, options):
+        assert target == "https://example.com"
+        assert options.max_pages == 7
+        return AuditReport(target=target, pages_crawled=1)
+
+    monkeypatch.setattr(api, "audit_site", fake_audit_site)
+    project = client.post(
+        "/v1/projects", headers=headers(),
+        json={"name": "Site", "base_url": "https://example.com"},
+    ).json()
+
+    created = client.post(
+        f"/v1/projects/{project['id']}/audits",
+        headers=headers(),
+        json={"max_pages": 7, "max_depth": 1, "timeout": 5},
+    )
+    assert created.status_code == 202
+    audit_id = created.json()["id"]
+
+    result = client.get(f"/v1/audits/{audit_id}", headers=headers())
+    assert result.status_code == 200
+    assert result.json()["status"] == "completed"
+    assert result.json()["report"]["pages_crawled"] == 1
+
+
+def test_unknown_project_returns_404(client):
+    response = client.post(
+        "/v1/projects/not-a-project/audits",
+        headers=headers(),
+        json={},
+    )
+    assert response.status_code == 404
+
+
+def test_api_requires_a_strong_configured_key(tmp_path):
+    with pytest.raises(RuntimeError):
+        api.create_app(api_key="short", database_path=str(tmp_path / "db.sqlite3"))
