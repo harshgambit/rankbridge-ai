@@ -103,7 +103,13 @@ def analyze_page(url, status, html, response_headers=None):
         expanded_nodes = []
         for node in nodes:
             if isinstance(node, dict) and isinstance(node.get("@graph"), list):
-                expanded_nodes.extend(item for item in node["@graph"] if isinstance(item, dict))
+                inherited_context = node.get("@context")
+                for item in node["@graph"]:
+                    if isinstance(item, dict):
+                        graph_node = dict(item)
+                        if "@context" not in graph_node and inherited_context is not None:
+                            graph_node["@context"] = inherited_context
+                        expanded_nodes.append(graph_node)
             elif isinstance(node, dict):
                 expanded_nodes.append(node)
 
