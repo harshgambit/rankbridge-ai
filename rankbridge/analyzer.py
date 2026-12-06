@@ -1,6 +1,6 @@
 import json
 from collections import defaultdict
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin, urldefrag
 from bs4 import BeautifulSoup
 from .models import Finding, PageResult, AuditReport
 
@@ -26,7 +26,14 @@ def analyze_page(url, status, html, response_headers=None):
     page.description = (meta.get("content") or "").strip() if meta else ""
     page.headings = [h.get_text(" ", strip=True) for h in soup.find_all(["h1", "h2", "h3"]) if h.get_text(strip=True)]
     host = urlparse(url).netloc
-    page.internal_links = sum(1 for a in soup.select("a[href]") if urlparse(a["href"]).netloc in {"", host})
+    internal_urls = set()
+    for anchor in soup.select("a[href]"):
+        candidate = urldefrag(urljoin(url, anchor.get("href", "")))[0]
+        parsed_candidate = urlparse(candidate)
+        if parsed_candidate.scheme in {"http", "https"} and parsed_candidate.netloc.lower() == host.lower():
+            internal_urls.add(candidate)
+    page.internal_link_urls = sorted(internal_urls)
+    page.internal_links = len(internal_urls)
     page.images_missing_alt = sum(1 for i in soup.find_all("img") if not str(i.get("alt", "")).strip())
 
     if not page.title:
@@ -114,6 +121,18 @@ def _add_duplicate_findings(pages):
 def build_report(target, crawled, skipped, notes, sitemap_urls=None, diagnostics=None):
     pages = [analyze_page(p["url"], p["status"], p["html"], p.get("headers", {})) for p in crawled]
     _add_duplicate_findings(pages)
+    status_by_url = {page.url: page.status_code for page in pages}
+    for page in pages:
+        for linked_url in page.internal_link_urls:
+            linked_status = status_by_url.get(linked_url)
+            if linked_status is not None and linked_status >= 400:
+                page.findings.append(Finding(
+                    code="BROKEN_INTERNAL_LINK", category="technical", severity="high",
+                    title="Internal link points to an HTTP error",
+                    detail=f"{linked_url} returned HTTP {linked_status} during this crawl.",
+                    recommendation="Repair the destination, update the link, or remove it if obsolete.",
+                    url=page.url,
+                ))
     sitemap_urls = list(dict.fromkeys(sitemap_urls or []))
     crawled_urls = {p.url for p in pages}
     sitemap_crawled = [url for url in sitemap_urls if url in crawled_urls]
