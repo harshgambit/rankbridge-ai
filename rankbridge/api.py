@@ -4,11 +4,13 @@ The configured operator key remains a local superuser for backward compatibility
 Tenant keys are scoped to one organization and are enforced on every project/audit
 resource route. Optional self-hosted OIDC browser login is available when explicitly configured; public SaaS deployment is not included.
 """
+import asyncio
 import hmac
 import json
 import math
 import os
 import sqlite3
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -16,7 +18,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, status
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -3848,6 +3850,87 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             "pages_discovered": row["pages_discovered"],
             "updated_at": row["updated_at"],
         }
+
+    @app.get("/v1/audits/{audit_id}/progress/stream", dependencies=auth)
+    async def stream_audit_progress(
+        audit_id: str, request: Request, after_id: int = 0,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        """Stream persisted progress snapshots as server-sent events."""
+        require_scope(principal, "audits:read")
+        if after_id < 0:
+            raise HTTPException(status_code=422, detail="after_id must be non-negative.")
+
+        def authorized_clause(alias: str = "pr") -> tuple[str, tuple]:
+            if principal.operator:
+                return "", ()
+            return f" AND {alias}.organization_id = ?", (principal.organization_id,)
+
+        clause, params = authorized_clause()
+        with _connect(db_path) as db:
+            exists = db.execute(
+                "SELECT 1 FROM audits a JOIN projects pr ON pr.id = a.project_id "
+                "WHERE a.id = ?" + clause,
+                (audit_id, *params),
+            ).fetchone()
+        if exists is None:
+            raise HTTPException(status_code=404, detail="Audit not found.")
+
+        async def event_stream():
+            last_id = after_id
+            started = time.monotonic()
+            heartbeat_at = started
+            while time.monotonic() - started < 300:
+                if await request.is_disconnected():
+                    break
+                event_clause, event_params = authorized_clause("p")
+                with _connect(db_path) as db:
+                    state = db.execute(
+                        "SELECT a.status, a.error FROM audits a "
+                        "JOIN projects pr ON pr.id = a.project_id WHERE a.id = ?" + clause,
+                        (audit_id, *params),
+                    ).fetchone()
+                    events = db.execute(
+                        "SELECT e.id, e.stage, e.pages_crawled, e.pages_skipped, "
+                        "e.pages_discovered, e.created_at "
+                        "FROM audit_progress_events e "
+                        "JOIN audits a ON a.id = e.audit_id "
+                        "JOIN projects p ON p.id = a.project_id "
+                        "WHERE e.audit_id = ? AND e.id > ?" + event_clause +
+                        " ORDER BY e.id ASC LIMIT 100",
+                        (audit_id, last_id, *event_params),
+                    ).fetchall()
+                if state is None:
+                    break
+                for event in events:
+                    payload = {
+                        "audit_id": audit_id,
+                        "stage": event["stage"],
+                        "pages_crawled": event["pages_crawled"],
+                        "pages_skipped": event["pages_skipped"],
+                        "pages_discovered": event["pages_discovered"],
+                        "updated_at": event["created_at"],
+                    }
+                    last_id = event["id"]
+                    yield (
+                        f"id: {last_id}\\nevent: progress\\ndata: "
+                        f"{json.dumps(payload, separators=(',', ':'))}\\n\\n"
+                    )
+                public_status, _ = _audit_public_state(state["status"], state["error"])
+                if not events and public_status in {"completed", "failed", "cancelled"}:
+                    break
+                now = time.monotonic()
+                if now - heartbeat_at >= 15:
+                    yield ": keep-alive\\n\\n"
+                    heartbeat_at = now
+                await asyncio.sleep(1)
+            yield "event: stream_end\\ndata: {}\\n\\n"
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     @app.get("/v1/audits/{audit_id}/fix-plan", dependencies=auth)
     def get_audit_fix_plan(
