@@ -492,3 +492,13 @@ The self-hosted API applies independent safety limits:
 These are conservative self-hosted guardrails, not billing metering. The global
 cap protects the host; tenant caps prevent one workspace from monopolizing
 queue capacity.
+
+
+## Audit cancellation
+
+Workspace members with `audits:write` can cancel queued or running audits
+from project audit history or via `POST /v1/audits/{audit_id}/cancel`.
+Queued jobs are removed immediately. Running crawls move to `cancelling` and
+are marked `cancelled` when the worker reaches its completion/error boundary;
+the current crawler is not forcibly interrupted mid-request. Cancellation is
+tenant-scoped and recorded in the activity log.
