@@ -308,6 +308,7 @@
       csrfToken = session.csrf_token;
       connectPanel.hidden = true;
       workspace.hidden = false;
+      $("#gsc-panel").hidden = false;
       await loadProjects();
       await loadVisibilityImports();
       defaultGscDates();
