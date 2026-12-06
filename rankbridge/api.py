@@ -2,7 +2,7 @@
 
 The configured operator key remains a local superuser for backward compatibility.
 Tenant keys are scoped to one organization and are enforced on every project/audit
-resource route. Browser OIDC sessions and public SaaS deployment are not included.
+resource route. Optional self-hosted OIDC browser login is available when explicitly configured; public SaaS deployment is not included.
 """
 import hmac
 import json
