@@ -444,3 +444,20 @@ WordPress does not provide an atomic compare-and-swap for these fields, so
 concurrent editor changes during the final read/write window remain a residual
 race; use this only with a dedicated account and maintenance discipline.
 Content/body, status, metadata plugins and page records are not modified.
+
+
+## Durable audit queue and worker
+
+Audit requests are persisted to the SQLite `audit_queue` table with their
+crawl options before the API returns. The API may opportunistically process a
+queued job after the response, while the dedicated `rankbridge-worker`
+service continuously polls the same queue. SQLite write transactions prevent
+two workers from claiming the same job. Worker leases allow an expired job to
+be recovered after a process crash; failed attempts are retried up to three
+times before the audit is marked failed.
+
+Docker Compose starts both `rankbridge` and `rankbridge-worker` against the
+same persistent volume. For local development, run `rankbridge-api` and
+`rankbridge-worker` in separate terminals. This is a single-node SQLite queue,
+not a horizontally scalable multi-host queue; use a managed queue/database
+architecture before running multiple worker hosts.
