@@ -68,6 +68,32 @@
           <p id="gsc-message" class="message" role="status"></p>
           <div id="gsc-comparison" class="gsc-comparison" hidden></div>
           <div id="gsc-sync-history" class="visibility-imports"></div>
+          <section class="gsc-schedule-section">
+            <h3>Automatic refresh</h3>
+            <p class="muted">Keep Search Console visibility history updated automatically using the connected owner account.</p>
+            <form id="gsc-schedule-form" class="gsc-schedule-form">
+              <label for="gsc-schedule-frequency">Refresh frequency
+                <select id="gsc-schedule-frequency">
+                  <option value="6">Every 6 hours</option>
+                  <option value="12">Every 12 hours</option>
+                  <option value="24" selected>Daily</option>
+                  <option value="48">Every 2 days</option>
+                  <option value="168">Weekly</option>
+                </select>
+              </label>
+              <label for="gsc-schedule-lookback">Look back
+                <select id="gsc-schedule-lookback">
+                  <option value="7">7 days</option>
+                  <option value="14">14 days</option>
+                  <option value="28" selected>28 days</option>
+                  <option value="56">56 days</option>
+                  <option value="90">90 days</option>
+                </select>
+              </label>
+              <button id="gsc-schedule-submit" type="submit">Enable automatic refresh</button>
+            </form>
+            <div id="gsc-schedules-list" class="visibility-imports"></div>
+          </section>
           <button id="gsc-disconnect-button" class="button-secondary" type="button">Disconnect Google</button>
         </div>
         <p id="gsc-connect-message" class="message" role="status"></p>
