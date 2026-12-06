@@ -384,6 +384,10 @@ def test_approved_wordpress_draft_apply_and_rollback_are_explicit_and_verified(t
     )
     assert applied.status_code == 200
     assert applied.json()["execution_status"] == "applied"
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM wordpress_post_locks WHERE post_id = 7"
+        ).fetchone()[0] == 0
     assert post_state["title"] == "Approved factual title"
     assert post_state["excerpt"] == "Approved concise excerpt."
     assert post_state["content"] == "Content remains untouched."
@@ -401,6 +405,10 @@ def test_approved_wordpress_draft_apply_and_rollback_are_explicit_and_verified(t
     )
     assert rolled_back.status_code == 200
     assert rolled_back.json()["execution_status"] == "rolled_back"
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM wordpress_post_locks WHERE post_id = 7"
+        ).fetchone()[0] == 0
     assert post_state["title"] == "Original title"
     assert post_state["excerpt"] == "Original excerpt"
     assert post_state["content"] == "Content remains untouched."
