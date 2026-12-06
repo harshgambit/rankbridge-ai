@@ -506,7 +506,9 @@
 
   async function pollAudit(id, project) {
     const stageLabels = {
+      queued: "Queued",
       starting: "Starting worker",
+      resuming: "Resuming from saved progress",
       discovering_sitemap: "Discovering sitemap",
       crawling: "Crawling pages",
       analyzing: "Analyzing audit findings",
