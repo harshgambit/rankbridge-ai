@@ -97,3 +97,70 @@ def test_callback_rejects_missing_or_mismatched_state(client):
         cookies={"rb_oidc_state": "different-state"},
     )
     assert response.status_code == 400
+
+
+def test_oidc_login_callback_creates_session_and_personal_workspace(client, monkeypatch):
+    from types import SimpleNamespace
+    from rankbridge.oidc import OIDCIdentity
+    import httpx
+    import rankbridge.oidc as oidc
+
+    settings = {
+        "RANKBRIDGE_OIDC_ISSUER": "https://issuer.example.test/",
+        "RANKBRIDGE_OIDC_AUDIENCE": "rankbridge-client",
+        "RANKBRIDGE_OIDC_JWKS_URI": "https://issuer.example.test/jwks",
+        "RANKBRIDGE_OIDC_AUTHORIZATION_ENDPOINT": "https://issuer.example.test/authorize",
+        "RANKBRIDGE_OIDC_TOKEN_ENDPOINT": "https://issuer.example.test/token",
+        "RANKBRIDGE_OIDC_CLIENT_ID": "rankbridge-client",
+        "RANKBRIDGE_OIDC_CLIENT_SECRET": "test-client-secret",
+        "RANKBRIDGE_OIDC_REDIRECT_URI": "https://app.example.test/auth/callback",
+        "RANKBRIDGE_COOKIE_SECURE": "false",
+    }
+    for key, value in settings.items():
+        monkeypatch.setenv(key, value)
+
+    def fake_post(url, **kwargs):
+        assert url == settings["RANKBRIDGE_OIDC_TOKEN_ENDPOINT"]
+        assert kwargs["data"]["grant_type"] == "authorization_code"
+        assert kwargs["data"]["code_verifier"]
+        return SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"id_token": "signed-id-token"},
+        )
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(
+        oidc, "verify_id_token",
+        lambda token, config, expected_nonce: OIDCIdentity(
+            issuer=config.issuer, subject="new-user-subject",
+            email="new-user@example.test", email_verified=True, name="New User",
+        ),
+    )
+
+    login = client.get("/auth/login", follow_redirects=False)
+    assert login.status_code == 302
+    assert login.headers["location"].startswith(settings["RANKBRIDGE_OIDC_AUTHORIZATION_ENDPOINT"])
+    state_cookie = login.cookies["rb_oidc_state"]
+    from urllib.parse import parse_qs, urlparse
+    state = parse_qs(urlparse(login.headers["location"]).query)["state"][0]
+    assert state == state_cookie
+
+    callback = client.get(
+        "/auth/callback", params={"code": "authorization-code", "state": state},
+        cookies={"rb_oidc_state": state}, follow_redirects=False,
+    )
+    assert callback.status_code == 303
+    assert callback.headers["location"] == "/dashboard"
+    assert "rb_session" in callback.cookies
+    assert "httponly" in callback.headers["set-cookie"].lower()
+
+    me = client.get("/auth/me", cookies=callback.cookies)
+    assert me.status_code == 200
+    assert me.json()["email"] == "new-user@example.test"
+    assert me.json()["role"] == "owner"
+
+    replay = client.get(
+        "/auth/callback", params={"code": "authorization-code", "state": state},
+        cookies={"rb_oidc_state": state},
+    )
+    assert replay.status_code == 400
