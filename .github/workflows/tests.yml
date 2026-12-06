@@ -29,23 +29,28 @@ jobs:
       - uses: actions/checkout@v4
       - run: cp .env.example .env
       - run: docker compose config --quiet
-      - run: docker build --tag rankbridge-ai:test .
-      - name: Smoke test container health endpoint
+      - name: Smoke test API and durable worker services
         run: |
-          docker run --detach --name rankbridge-smoke \
-            --publish 127.0.0.1:18000:8000 \
-            --env RANKBRIDGE_API_KEY=ci-smoke-test-key-at-least-24-characters \
-            rankbridge-ai:test
+          docker compose up --detach --build
+          healthy=false
           for attempt in $(seq 1 30); do
-            if curl --fail --silent http://127.0.0.1:18000/health; then
-              docker rm --force rankbridge-smoke
-              exit 0
+            if curl --fail --silent http://127.0.0.1:8000/health; then
+              healthy=true
+              break
             fi
             sleep 2
           done
-          docker logs rankbridge-smoke
-          docker rm --force rankbridge-smoke
-          exit 1
+          if [ "$healthy" != "true" ]; then
+            docker compose logs
+            docker compose down --volumes
+            exit 1
+          fi
+          if ! docker compose ps --services --filter status=running | grep -qx rankbridge-worker; then
+            docker compose logs rankbridge-worker
+            docker compose down --volumes
+            exit 1
+          fi
+          docker compose down --volumes
 
   dashboard-js-check:
     runs-on: ubuntu-latest
