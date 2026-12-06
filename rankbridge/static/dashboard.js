@@ -357,6 +357,17 @@
       aiPanel.append(aiButton, aiMessage, aiResult);
       resultsContent.append(aiPanel);
       loadLatestAIAnalysis(auditId, aiResult);
+      const fixPanel = node("section", "fix-plan-panel");
+      fixPanel.append(node("h3", "", "Human-reviewed remediation plan"));
+      fixPanel.append(node("p", "muted",
+        "Review each vetted proposal. Approving records permission for future implementation only; no website or CMS changes are made."));
+      const loadFixes = node("button", "button-secondary", "Load remediation plan");
+      loadFixes.type = "button";
+      const fixMessage = node("p", "message", "");
+      const fixList = node("div", "fix-plan-list");
+      loadFixes.addEventListener("click", () => loadFixPlan(auditId, fixList, fixMessage));
+      fixPanel.append(loadFixes, fixMessage, fixList);
+      resultsContent.append(fixPanel);
     }
     const list = node("div", "finding-list");
     (report.findings || []).forEach((finding) => {
@@ -412,6 +423,75 @@
         const message = node("p", "muted", error.message);
         target.replaceChildren(message);
       }
+    }
+  }
+
+  async function loadFixPlan(auditId, root, message) {
+    try {
+      const plan = await request("/v1/audits/" + encodeURIComponent(auditId) + "/fix-plan");
+      root.replaceChildren();
+      if (!plan.proposals.length) {
+        root.append(node("p", "empty-state", "No vetted automatic proposals. Review the unsupported findings manually."));
+      }
+      plan.proposals.forEach((proposal) => {
+        const card = node("article", "fix-proposal-card");
+        const heading = node("div", "fix-proposal-heading");
+        heading.append(
+          node("span", "fix-risk " + proposal.risk, proposal.risk.toUpperCase() + " RISK"),
+          node("span", "fix-decision", "Decision: " + proposal.decision)
+        );
+        card.append(heading, node("h4", "", proposal.title),
+          node("p", "muted", proposal.finding_code + " · " + proposal.url),
+          node("p", "", proposal.proposed_change),
+          node("p", "muted", "Current evidence: " + proposal.before),
+          node("p", "muted", "Execution: " + proposal.execution_status));
+        if (proposal.notes && proposal.notes.length) {
+          proposal.notes.forEach((note) => card.append(node("p", "muted", note)));
+        }
+        const actions = node("div", "fix-decision-actions");
+        ["approved", "rejected"].forEach((decision) => {
+          const button = node("button", "button-secondary",
+            decision === "approved" ? "Approve for future implementation" : "Reject");
+          button.type = "button";
+          button.disabled = proposal.decision === decision;
+          button.addEventListener("click", async () => {
+            button.disabled = true;
+            try {
+              await request("/v1/audits/" + encodeURIComponent(auditId) + "/fix-decisions", {
+                method: "POST",
+                body: JSON.stringify({
+                  proposal_id: proposal.proposal_id,
+                  decision,
+                  comment: ""
+                })
+              });
+              message.textContent = "Decision saved. No website changes were made.";
+              await loadFixPlan(auditId, root, message);
+            } catch (error) {
+              message.textContent = error.message;
+              message.classList.add("error");
+              button.disabled = false;
+            }
+          });
+          actions.append(button);
+        });
+        card.append(actions);
+        root.append(card);
+      });
+      if (plan.unsupported_findings.length) {
+        const unsupported = node("section", "unsupported-fix-list");
+        unsupported.append(node("h4", "", "Manual review required"));
+        plan.unsupported_findings.forEach((finding) => {
+          unsupported.append(node("p", "muted",
+            finding.finding_code + " · " + finding.url + " · " + finding.reason));
+        });
+        root.append(unsupported);
+      }
+      message.textContent = plan.execution_note;
+      message.classList.remove("error");
+    } catch (error) {
+      message.textContent = error.message;
+      message.classList.add("error");
     }
   }
 

@@ -341,3 +341,13 @@ This is optional: deterministic audits still work without an AI provider.
 Analysis is advisory, references only finding codes present in the report, and
 does not apply changes. Review the provider's data handling before sending
 confidential website information.
+
+
+## Human-reviewed remediation workflow
+
+For a completed audit, the dashboard can load a vetted remediation plan with
+`GET /v1/audits/{audit_id}/fix-plan`. Review each proposal and record an
+`approved`, `rejected` or `pending` decision with
+`POST /v1/audits/{audit_id}/fix-decisions`. Decisions are tenant-scoped and
+written to the activity log. Approving a proposal only records permission for
+future implementation; it does not change a website, CMS, file or metadata.

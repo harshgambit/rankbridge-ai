@@ -24,8 +24,8 @@ Heuristic audit scores and observed search-performance metrics remain separate.
 - Self-hosted FastAPI + SQLite dashboard and process-local jobs.
 - Optional MCP server and manual Search Console CSV import.
 
-Limitations: single-operator API, no tenant authorization, no durable workers,
-no domain ownership verification, no OAuth search integrations and no CMS writes.
+Limitations: self-hosted single-node operation, no durable workers, no domain
+ownership verification, no CMS writes and no production-hosted SaaS operations.
 
 ## Phase 1 — AI analysis foundation (implemented foundation)
 
@@ -49,8 +49,8 @@ finding references, endpoint transport policy and evidence limits.
 - [x] Conservative, threshold-based review signals for significant Search Console changes.
 - [ ] Scheduled refresh.
 - Bing Webmaster Tools integration where supported.
-- Persist query/page/date metrics with source, property, date range and import time.
-- Compare periods, detect meaningful changes and separate observed data from
+- [x] Persist query/page/date metrics with source, property, date range and import time.
+- [x] Compare periods, detect meaningful changes and separate observed data from
   crawler-derived heuristics.
 - [x] User-controlled Google connection/disconnect, encrypted credential storage and provider-side refresh-token revocation.
 - [ ] User-controlled data refresh and scheduled refresh.
@@ -96,11 +96,13 @@ is complete and independently security-reviewed.
   private/reserved IPs or cloud metadata access.
 - Observability, alerting, backups and disaster recovery.
 
-## Phase 5 — Approval-controlled automation
+## Phase 5 — Approval-controlled automation (approval foundation implemented)
 
-- CMS adapters beginning with WordPress REST API.
-- Read-only connection and preview/diff as the default.
-- Explicit per-action approval, least-privilege credentials and scoped writes.
+- [x] Vetted preview-only remediation proposals from audit findings.
+- [x] Tenant-scoped approve/reject/pending decisions with activity logging.
+- [ ] CMS adapters beginning with WordPress REST API.
+- [ ] Read-only connection and preview/diff as the default.
+- [ ] Explicit per-action approval, least-privilege credentials and scoped writes.
 - High-risk canonical, robots, redirects, deletion and bulk content changes
   require elevated confirmation.
 - Idempotency keys, pre-change snapshots, rollback and immutable action logs.
