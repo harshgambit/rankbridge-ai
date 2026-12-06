@@ -137,3 +137,13 @@ Tools exposed:
 - `preview_fix_plan` — convert an audit JSON report into a human-reviewable remediation plan.
 
 The MCP server does not execute fixes or modify websites. Configure the client to launch `rankbridge-mcp` as a local stdio process. The MCP dependency is optional and is not installed by the standard package.
+
+## Import real Search Console performance data
+
+RankBridge can summarize a CSV export from the Google Search Console Performance report. Export a **Queries** or **Pages** table, then run:
+
+```powershell
+rankbridge visibility .\gsc-queries.csv --output .\visibility.json
+```
+
+The importer reports clicks, impressions, CTR, and impression-weighted average position, plus the top 20 queries or pages. It rejects malformed rows and records warnings. These are imported Search Console observations and are kept separate from RankBridge's heuristic audit score. The current release does not yet connect to the Search Console or Bing APIs automatically; users must export and import the CSV themselves.
