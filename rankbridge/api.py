@@ -534,16 +534,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     (user_id,),
                 ).fetchone()
                 if membership is None:
-                    organization_id, _ = create_organization(
-                        db,
-                        name="Personal workspace",
-                        identity_provider=identity.issuer + "#recovery",
-                        external_subject=identity.subject,
-                        email=identity.email,
+                    organization_id = str(uuid.uuid4())
+                    db.execute(
+                        "INSERT INTO organizations (id, name, created_at) VALUES (?, ?, ?)",
+                        (organization_id, "Personal workspace", _now()),
                     )
                     db.execute(
-                        "DELETE FROM users WHERE id = ?",
-                        (organization_id,),
+                        """INSERT INTO memberships
+                           (organization_id, user_id, role, created_at)
+                           VALUES (?, ?, 'owner', ?)""",
+                        (organization_id, user_id, _now()),
                     )
                 else:
                     organization_id = membership["organization_id"]
