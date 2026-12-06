@@ -32,6 +32,18 @@ def make_database(tmp_path):
             ("worker-audit", 9, 3, 12.0, "2026-12-01T00:00:00+00:00",
              "2026-12-01T00:00:00+00:00"),
         )
+        db.execute(
+            """INSERT INTO audit_progress
+               (audit_id, stage, pages_crawled, pages_skipped, updated_at)
+               VALUES ('worker-audit', 'queued', 0, 0, ?)""",
+            ("2026-12-01T00:00:00+00:00",),
+        )
+        db.execute(
+            """INSERT INTO audit_progress_events
+               (audit_id, stage, pages_crawled, pages_skipped, created_at)
+               VALUES ('worker-audit', 'queued', 0, 0, ?)""",
+            ("2026-12-01T00:00:00+00:00",),
+        )
     return path
 
 
