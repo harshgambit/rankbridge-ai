@@ -72,6 +72,14 @@ def test_audit_job_is_persisted_and_report_can_be_retrieved(client, monkeypatch)
     assert progress.json()["status"] == "completed"
     assert progress.json()["stage"] == "completed"
     assert progress.json()["pages_crawled"] == 0
+    stream = client.get(
+        f"/v1/audits/{audit_id}/progress/stream", headers=headers(),
+    )
+    assert stream.status_code == 200
+    assert stream.headers["content-type"].startswith("text/event-stream")
+    assert '"stage":"queued"' in stream.text
+    assert '"stage":"completed"' in stream.text
+    assert "event: stream_end" in stream.text
     with api._connect(client.app.state.database_path) as db:
         queued = db.execute(
             "SELECT max_pages, max_depth, timeout, status, attempt_count FROM audit_queue WHERE audit_id = ?",
