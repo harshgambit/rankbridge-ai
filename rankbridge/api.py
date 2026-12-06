@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
@@ -399,6 +399,225 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             report=json.loads(row["report_json"]) if row["report_json"] else None,
             error=row["error"],
         )
+
+
+    def oidc_settings():
+        keys = {
+            "issuer": "RANKBRIDGE_OIDC_ISSUER",
+            "audience": "RANKBRIDGE_OIDC_AUDIENCE",
+            "jwks_uri": "RANKBRIDGE_OIDC_JWKS_URI",
+            "authorization_endpoint": "RANKBRIDGE_OIDC_AUTHORIZATION_ENDPOINT",
+            "token_endpoint": "RANKBRIDGE_OIDC_TOKEN_ENDPOINT",
+            "client_id": "RANKBRIDGE_OIDC_CLIENT_ID",
+            "client_secret": "RANKBRIDGE_OIDC_CLIENT_SECRET",
+            "redirect_uri": "RANKBRIDGE_OIDC_REDIRECT_URI",
+        }
+        values = {name: os.getenv(env_name, "") for name, env_name in keys.items()}
+        if not all(values.values()):
+            raise HTTPException(
+                status_code=503,
+                detail="OIDC login is not configured. Set all RANKBRIDGE_OIDC_* settings.",
+            )
+        for name in ("issuer", "jwks_uri", "authorization_endpoint", "token_endpoint", "redirect_uri"):
+            if not values[name].startswith("https://"):
+                raise HTTPException(status_code=503, detail=f"OIDC {name} must use HTTPS.")
+        return values
+
+    def session_cookie_settings():
+        return {
+            "httponly": True,
+            "secure": os.getenv("RANKBRIDGE_COOKIE_SECURE", "true").lower() != "false",
+            "samesite": "lax",
+            "path": "/",
+            "max_age": 60 * 60 * 24 * 7,
+        }
+
+    @app.get("/auth/login", include_in_schema=False)
+    def auth_login():
+        from .browser_auth import create_login_transaction
+        settings = oidc_settings()
+        with _connect(db_path) as db:
+            transaction = create_login_transaction(
+                db,
+                authorization_endpoint=settings["authorization_endpoint"],
+                client_id=settings["client_id"],
+                redirect_uri=settings["redirect_uri"],
+            )
+        from fastapi.responses import RedirectResponse
+        response = RedirectResponse(transaction.authorization_url, status_code=302)
+        response.set_cookie(
+            "rb_oidc_state", transaction.state,
+            httponly=True,
+            secure=os.getenv("RANKBRIDGE_COOKIE_SECURE", "true").lower() != "false",
+            samesite="lax", path="/auth/callback", max_age=600,
+        )
+        return response
+
+    @app.get("/auth/callback", include_in_schema=False)
+    def auth_callback(
+        code: str | None = None,
+        state: str | None = None,
+        error: str | None = None,
+        state_cookie: str | None = Header(default=None, alias="Cookie"),
+    ):
+        from fastapi.responses import RedirectResponse
+        from .browser_auth import consume_login_transaction, create_browser_session
+        if error or not code or not state:
+            raise HTTPException(status_code=400, detail="OIDC login was not completed.")
+        # The browser cookie binds the callback to the initiating browser; parse
+        # only the exact cookie name rather than trusting a query parameter alone.
+        from http.cookies import SimpleCookie
+        cookie = SimpleCookie()
+        try:
+            cookie.load(state_cookie or "")
+            cookie_state = cookie["rb_oidc_state"].value
+        except (KeyError, Exception):
+            raise HTTPException(status_code=400, detail="Login state cookie is missing.")
+        if not hmac.compare_digest(cookie_state, state):
+            raise HTTPException(status_code=400, detail="Login state does not match this browser.")
+        settings = oidc_settings()
+        with _connect(db_path) as db:
+            transaction = consume_login_transaction(db, state=state)
+        if transaction is None:
+            raise HTTPException(status_code=400, detail="Login state is invalid, expired, or already used.")
+        import httpx
+        try:
+            token_response = httpx.post(
+                settings["token_endpoint"],
+                data={
+                    "grant_type": "authorization_code",
+                    "code": code,
+                    "redirect_uri": settings["redirect_uri"],
+                    "client_id": settings["client_id"],
+                    "client_secret": settings["client_secret"],
+                    "code_verifier": transaction.code_verifier,
+                },
+                headers={"Accept": "application/json"},
+                timeout=10.0,
+                follow_redirects=False,
+            )
+            token_response.raise_for_status()
+            token_payload = token_response.json()
+            id_token = token_payload.get("id_token")
+            if not isinstance(id_token, str) or not id_token:
+                raise ValueError("Token response did not contain an ID token.")
+            from .oidc import OIDCConfig, verify_id_token
+            identity = verify_id_token(
+                id_token,
+                OIDCConfig(
+                    issuer=settings["issuer"],
+                    audience=settings["audience"],
+                    jwks_uri=settings["jwks_uri"],
+                ),
+                expected_nonce=transaction.nonce,
+            )
+        except Exception:
+            raise HTTPException(status_code=401, detail="Identity provider authentication failed.")
+        with _connect(db_path) as db:
+            user = db.execute(
+                "SELECT id FROM users WHERE identity_provider = ? AND external_subject = ?",
+                (identity.issuer, identity.subject),
+            ).fetchone()
+            if user is None:
+                organization_id, user_id = create_organization(
+                    db,
+                    name="Personal workspace",
+                    identity_provider=identity.issuer,
+                    external_subject=identity.subject,
+                    email=identity.email,
+                )
+            else:
+                user_id = user["id"]
+                membership = db.execute(
+                    """SELECT organization_id FROM memberships
+                       WHERE user_id = ? ORDER BY created_at LIMIT 1""",
+                    (user_id,),
+                ).fetchone()
+                if membership is None:
+                    organization_id, _ = create_organization(
+                        db,
+                        name="Personal workspace",
+                        identity_provider=identity.issuer + "#recovery",
+                        external_subject=identity.subject,
+                        email=identity.email,
+                    )
+                    db.execute(
+                        "DELETE FROM users WHERE id = ?",
+                        (organization_id,),
+                    )
+                else:
+                    organization_id = membership["organization_id"]
+            session, raw_session_token = create_browser_session(
+                db, user_id=user_id, organization_id=organization_id,
+            )
+        response = RedirectResponse("/dashboard", status_code=303)
+        response.set_cookie("rb_session", raw_session_token, **session_cookie_settings())
+        response.set_cookie(
+            "rb_csrf", session.csrf_token,
+            httponly=False,
+            secure=os.getenv("RANKBRIDGE_COOKIE_SECURE", "true").lower() != "false",
+            samesite="lax", path="/", max_age=60 * 60 * 24 * 7,
+        )
+        response.delete_cookie("rb_oidc_state", path="/auth/callback")
+        return response
+
+    @app.get("/auth/me")
+    def auth_me(
+        rb_session: str | None = Header(default=None, alias="Cookie"),
+    ):
+        from http.cookies import SimpleCookie
+        from .browser_auth import authenticate_browser_session, verify_session_csrf
+        cookie = SimpleCookie()
+        try:
+            cookie.load(rb_session or "")
+            token = cookie["rb_session"].value
+            csrf = cookie["rb_csrf"].value
+        except Exception:
+            raise HTTPException(status_code=401, detail="Browser session is missing.")
+        with _connect(db_path) as db:
+            session = authenticate_browser_session(db, token=token)
+            if session is None or not verify_session_csrf(
+                db, session_id=session.session_id, csrf_token=csrf,
+            ):
+                raise HTTPException(status_code=401, detail="Browser session is invalid or expired.")
+            user = db.execute(
+                "SELECT email FROM users WHERE id = ?", (session.user_id,)
+            ).fetchone()
+        return {
+            "user_id": session.user_id,
+            "organization_id": session.organization_id,
+            "role": session.role,
+            "email": user["email"] if user else None,
+            "csrf_token": csrf,
+        }
+
+    @app.post("/auth/logout")
+    def auth_logout(
+        cookie_header: str | None = Header(default=None, alias="Cookie"),
+        csrf_header: str | None = Header(default=None, alias="X-CSRF-Token"),
+    ):
+        from http.cookies import SimpleCookie
+        from .browser_auth import authenticate_browser_session, revoke_browser_session, verify_session_csrf
+        cookie = SimpleCookie()
+        try:
+            cookie.load(cookie_header or "")
+            token = cookie["rb_session"].value
+            csrf_cookie = cookie["rb_csrf"].value
+        except Exception:
+            raise HTTPException(status_code=401, detail="Browser session is missing.")
+        if not csrf_header or not hmac.compare_digest(csrf_cookie, csrf_header):
+            raise HTTPException(status_code=403, detail="CSRF token is invalid.")
+        with _connect(db_path) as db:
+            session = authenticate_browser_session(db, token=token)
+            if session is None or not verify_session_csrf(
+                db, session_id=session.session_id, csrf_token=csrf_cookie,
+            ):
+                raise HTTPException(status_code=401, detail="Browser session is invalid or expired.")
+            revoke_browser_session(db, session_id=session.session_id)
+        response = JSONResponse({"logged_out": True})
+        response.delete_cookie("rb_session", path="/")
+        response.delete_cookie("rb_csrf", path="/")
+        return response
 
     return app
 
