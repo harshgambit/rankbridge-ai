@@ -103,7 +103,8 @@ remain required before public SaaS exposure.
 - [x] Per-draft approval plus separate per-action confirmation before applying
   title/excerpt updates to published posts authored by the connected user.
 - [x] Before/after snapshots, post-update verification and guarded rollback.
-- [ ] Side-by-side diff, staging-first validation and broader CMS adapters.
+- [x] Side-by-side before/after review for WordPress title and excerpt drafts.
+- [ ] Staging-first validation and broader CMS adapters.
 - [ ] Support for pages and SEO-plugin metadata with scoped permissions.
 - [ ] High-risk canonical, robots, redirects, deletion and bulk content changes
   require elevated confirmation.

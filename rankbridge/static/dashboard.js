@@ -167,11 +167,28 @@
         node("strong", "", "Post #" + draft.post_id + " · " + draft.decision.toUpperCase()),
         node("span", "muted", new Date(draft.created_at).toLocaleString())
       );
-      card.append(heading,
-        node("p", "muted", "Current title: " + (draft.current_title || "(empty)")),
-        node("p", "wordpress-draft-proposed", "Proposed title: " + draft.proposed_title),
-        node("p", "muted", "Current excerpt: " + (draft.current_excerpt || "(empty)")),
-        node("p", "wordpress-draft-proposed", "Proposed excerpt: " + draft.proposed_excerpt),
+      const comparison = node("div", "wordpress-diff-grid");
+      const current = node("section", "wordpress-diff-column wordpress-diff-current");
+      current.setAttribute("aria-label", "Current WordPress content");
+      current.append(node("h4", "", "Current on WordPress"));
+      const proposed = node("section", "wordpress-diff-column wordpress-diff-proposed");
+      proposed.setAttribute("aria-label", "Proposed RankBridge draft");
+      proposed.append(node("h4", "", "Proposed change"));
+      [
+        ["Title", draft.current_title || "(empty)", draft.proposed_title],
+        ["Excerpt", draft.current_excerpt || "(empty)", draft.proposed_excerpt]
+      ].forEach(([label, before, after]) => {
+        const beforeField = node("div", "wordpress-diff-field");
+        beforeField.append(node("span", "wordpress-diff-label", label),
+          node("p", "wordpress-diff-value", before));
+        const afterField = node("div", "wordpress-diff-field");
+        afterField.append(node("span", "wordpress-diff-label", label),
+          node("p", "wordpress-diff-value", after));
+        current.append(beforeField);
+        proposed.append(afterField);
+      });
+      comparison.append(current, proposed);
+      card.append(heading, comparison,
         node("p", "", draft.rationale),
         node("p", "muted", "Evidence: " + (draft.based_on_finding_codes || []).join(", ")),
         node("p", "muted", "Status: " + draft.execution_status + " · Provider: " + draft.provider_model));

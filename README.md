@@ -444,3 +444,13 @@ WordPress does not provide an atomic compare-and-swap for these fields, so
 concurrent editor changes during the final read/write window remain a residual
 race; use this only with a dedicated account and maintenance discipline.
 Content/body, status, metadata plugins and page records are not modified.
+
+
+### WordPress draft comparison
+
+WordPress AI drafts are displayed in a side-by-side review: the current
+published title and excerpt appear beside the proposed RankBridge values.
+Review the full text, rationale and evidence before recording an approval.
+The comparison is a review aid, not a character-level diff. Applying a draft
+still requires the separate explicit confirmation and restricted WordPress
+write mode described above.
