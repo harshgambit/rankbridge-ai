@@ -481,3 +481,23 @@ def test_gsc_schedule_limit_is_tenant_scoped_and_updates_existing_schedule(tmp_p
         json={"site_url": "https://another.example/", "dimension": "page"},
     )
     assert limited.status_code == 429
+
+    paused = client.post(
+        f"/v1/integrations/google-search-console/schedules/{first.json()['id']}/pause",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert paused.status_code == 200
+    second = client.post(
+        "/v1/integrations/google-search-console/schedules",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"site_url": "https://another.example/", "dimension": "page"},
+    )
+    assert second.status_code == 201
+    resume_over_limit = client.post(
+        f"/v1/integrations/google-search-console/schedules/{first.json()['id']}/resume",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert resume_over_limit.status_code == 429
