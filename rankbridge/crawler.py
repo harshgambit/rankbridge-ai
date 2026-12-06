@@ -102,12 +102,20 @@ def discover_sitemap(base_url: str, timeout: float = 10.0) -> list[str]:
 
 
 class SiteCrawler:
-    def __init__(self, max_pages=30, max_depth=2, timeout=10.0, max_bytes=2_000_000):
+    def __init__(self, max_pages=30, max_depth=2, timeout=10.0, max_bytes=2_000_000, progress_callback=None):
         self.max_pages = max(1, min(max_pages, 500))
         self.max_depth = max(0, min(max_depth, 10))
         self.timeout = timeout
         self.max_bytes = max_bytes
+        self.progress_callback = progress_callback
         self.diagnostics = {"robots_blocked_urls": [], "redirect_responses": []}
+
+    def _emit_progress(self, stage, pages_crawled, pages_skipped, pages_discovered):
+        if self.progress_callback:
+            self.progress_callback({
+                "stage": stage, "pages_crawled": pages_crawled,
+                "pages_skipped": pages_skipped, "pages_discovered": pages_discovered,
+            })
 
     def crawl(self, start_url, seed_urls=None):
         start_url = validate_public_url(start_url)
@@ -141,6 +149,7 @@ class SiteCrawler:
                 continue
 
         seen, pages, notes, skipped = set(), [], [], 0
+        self._emit_progress("crawling", 0, 0, min(self.max_pages, len(queue)))
         with httpx.Client(timeout=self.timeout, follow_redirects=False,
                           headers={"User-Agent": AGENT}) as client:
             while queue and len(pages) < self.max_pages:
@@ -188,6 +197,11 @@ class SiteCrawler:
                 except (httpx.HTTPError, ValueError) as exc:
                     skipped += 1
                     notes.append(f"Skipped {url}: {exc}")
+                finally:
+                    self._emit_progress(
+                        "crawling", len(pages), skipped,
+                        min(self.max_pages, len(seen) + len(queue)),
+                    )
         if robots_status != "loaded":
             notes.append(f"robots.txt rules were {robots_status}; crawler used permissive empty rules. Verify access policy manually.")
         return pages, skipped, notes

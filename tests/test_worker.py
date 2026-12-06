@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 from rankbridge import api
 from rankbridge.models import AuditReport
-from rankbridge.worker import _finish_success, claim_next_job, process_next_job
+from rankbridge.worker import _finish_success, _persist_progress, claim_next_job, process_next_job
 
 
 API_KEY = "durable-worker-test-api-key-with-24-chars"
@@ -241,3 +241,111 @@ def test_database_migrates_existing_audit_queue_with_cancellation_column(tmp_pat
         queue = db.execute("SELECT cancel_requested FROM audit_queue WHERE audit_id = 'a'").fetchone()
     assert "cancel_requested" in columns
     assert queue["cancel_requested"] == 0
+
+
+
+def test_worker_persists_progress_snapshot_for_retrieval_after_restart(tmp_path):
+    path = make_database(tmp_path)
+    job = claim_next_job(path, worker_id="progress-worker", lease_seconds=30)
+    _persist_progress(
+        path, job["audit_id"], "progress-worker",
+        {
+            "stage": "crawling",
+            "pages_crawled": 7,
+            "pages_skipped": 2,
+            "pages_discovered": 18,
+        },
+    )
+    # Read through a fresh connection, simulating an API process after a worker restart.
+    with api._connect(path) as db:
+        progress = db.execute(
+            "SELECT stage, pages_crawled, pages_skipped, pages_discovered "
+            "FROM audit_progress WHERE audit_id = ?",
+            (job["audit_id"],),
+        ).fetchone()
+    assert dict(progress) == {
+        "stage": "crawling",
+        "pages_crawled": 7,
+        "pages_skipped": 2,
+        "pages_discovered": 18,
+    }
+
+
+def test_worker_cannot_write_progress_after_losing_job_lease(tmp_path):
+    path = make_database(tmp_path)
+    job = claim_next_job(path, worker_id="worker-owner", lease_seconds=30)
+    _persist_progress(
+        path, job["audit_id"], "different-worker",
+        {"stage": "crawling", "pages_crawled": 99, "pages_skipped": 0,
+         "pages_discovered": 99},
+    )
+    with api._connect(path) as db:
+        progress = db.execute(
+            "SELECT stage, pages_crawled FROM audit_progress WHERE audit_id = ?",
+            (job["audit_id"],),
+        ).fetchone()
+    assert progress["stage"] == "starting"
+    assert progress["pages_crawled"] == 0
+
+
+
+def test_default_audit_worker_streams_crawl_progress_into_durable_state(tmp_path, monkeypatch):
+    from rankbridge import worker
+
+    path = make_database(tmp_path)
+
+    def fake_audit(target, options, *, progress_callback):
+        progress_callback({
+            "stage": "crawling", "pages_crawled": 3,
+            "pages_skipped": 1, "pages_discovered": 8,
+        })
+        progress_callback({
+            "stage": "analyzing", "pages_crawled": 3,
+            "pages_skipped": 1, "pages_discovered": 3,
+        })
+        return AuditReport(target=target, pages_crawled=3)
+
+    monkeypatch.setattr(worker, "audit_site", fake_audit)
+    assert process_next_job(
+        path, worker_id="progress-integration",
+        audit_function=worker.audit_site, lease_seconds=30,
+    )
+    with api._connect(path) as db:
+        progress = db.execute(
+            "SELECT stage, pages_crawled, pages_skipped, pages_discovered "
+            "FROM audit_progress WHERE audit_id = 'worker-audit'"
+        ).fetchone()
+    assert progress["stage"] == "completed"
+    assert progress["pages_crawled"] == 3
+    assert progress["pages_skipped"] == 1
+    assert progress["pages_discovered"] == 3
+
+
+
+def test_expired_lease_recovery_preserves_last_durable_progress(tmp_path):
+    path = make_database(tmp_path)
+    first = claim_next_job(path, worker_id="worker-before-crash", lease_seconds=30)
+    _persist_progress(
+        path, first["audit_id"], "worker-before-crash",
+        {"stage": "crawling", "pages_crawled": 11, "pages_skipped": 2,
+         "pages_discovered": 24},
+    )
+    with api._connect(path) as db:
+        db.execute(
+            "UPDATE audit_queue SET lease_expires_at = ? WHERE audit_id = ?",
+            ("2000-01-01T00:00:00+00:00", first["audit_id"]),
+        )
+    recovered = claim_next_job(path, worker_id="worker-after-restart", lease_seconds=30)
+    assert recovered["audit_id"] == first["audit_id"]
+    with api._connect(path) as db:
+        progress = db.execute(
+            "SELECT stage, pages_crawled, pages_skipped, pages_discovered "
+            "FROM audit_progress WHERE audit_id = ?",
+            (first["audit_id"],),
+        ).fetchone()
+    assert dict(progress) == {
+        "stage": "resuming",
+        "pages_crawled": 11,
+        "pages_skipped": 2,
+        "pages_discovered": 24,
+    }

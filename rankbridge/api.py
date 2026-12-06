@@ -2533,6 +2533,14 @@ def _initialize_database(db_path: str) -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_audit_queue_status_created
                 ON audit_queue(status, created_at ASC);
+            CREATE TABLE IF NOT EXISTS audit_progress (
+                audit_id TEXT PRIMARY KEY REFERENCES audits(id) ON DELETE CASCADE,
+                stage TEXT NOT NULL DEFAULT 'queued',
+                pages_crawled INTEGER NOT NULL DEFAULT 0,
+                pages_skipped INTEGER NOT NULL DEFAULT 0,
+                pages_discovered INTEGER,
+                updated_at TEXT NOT NULL
+            );
         """)
         queue_columns = {row["name"] for row in db.execute("PRAGMA table_info(audit_queue)")}
         if "cancel_requested" not in queue_columns:
@@ -2928,6 +2936,12 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                    VALUES (?, ?, ?, ?, 'queued', 0, ?, ?)""",
                 (audit_id, payload.max_pages, payload.max_depth, payload.timeout,
                  created_at, created_at),
+            )
+            db.execute(
+                """INSERT INTO audit_progress
+                   (audit_id, stage, pages_crawled, pages_skipped, pages_discovered, updated_at)
+                   VALUES (?, 'queued', 0, 0, NULL, ?)""",
+                (audit_id, created_at),
             )
             record_tenant_event(
                 db, principal, action="audit.queued", resource_type="audit",
@@ -3786,6 +3800,37 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         import hashlib
         identity = audit_id + ":" + proposal.finding_code + ":" + proposal.url
         return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
+
+    @app.get("/v1/audits/{audit_id}/progress", dependencies=auth)
+    def get_audit_progress(
+        audit_id: str, principal: RequestPrincipal = Depends(authenticate),
+    ):
+        """Return the latest durable progress snapshot for an authorized audit."""
+        require_scope(principal, "audits:read")
+        sql = (
+            "SELECT a.status, a.error, p.stage, p.pages_crawled, p.pages_skipped, "
+            "p.pages_discovered, p.updated_at FROM audits a "
+            "JOIN projects pr ON pr.id = a.project_id "
+            "LEFT JOIN audit_progress p ON p.audit_id = a.id WHERE a.id = ?"
+        )
+        params: tuple = (audit_id,)
+        if not principal.operator:
+            sql += " AND pr.organization_id = ?"
+            params += (principal.organization_id,)
+        with _connect(db_path) as db:
+            row = db.execute(sql, params).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Audit not found.")
+        display_status, _ = _audit_public_state(row["status"], row["error"])
+        return {
+            "audit_id": audit_id,
+            "status": display_status,
+            "stage": row["stage"] or display_status,
+            "pages_crawled": row["pages_crawled"] or 0,
+            "pages_skipped": row["pages_skipped"] or 0,
+            "pages_discovered": row["pages_discovered"],
+            "updated_at": row["updated_at"],
+        }
 
     @app.get("/v1/audits/{audit_id}/fix-plan", dependencies=auth)
     def get_audit_fix_plan(
