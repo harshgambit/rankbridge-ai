@@ -1,0 +1,99 @@
+import os
+
+import pytest
+from fastapi.testclient import TestClient
+
+from rankbridge import api
+from rankbridge.browser_auth import create_browser_session
+from rankbridge.tenancy import create_organization
+
+
+API_KEY = "auth-route-test-key-with-at-least-24-chars"
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(api, "validate_public_url", lambda value: value)
+    application = api.create_app(
+        api_key=API_KEY,
+        database_path=str(tmp_path / "auth-routes.sqlite3"),
+    )
+    return TestClient(application)
+
+
+def test_login_is_disabled_until_oidc_is_configured(client, monkeypatch):
+    for key in (
+        "RANKBRIDGE_OIDC_ISSUER", "RANKBRIDGE_OIDC_AUDIENCE",
+        "RANKBRIDGE_OIDC_JWKS_URI", "RANKBRIDGE_OIDC_AUTHORIZATION_ENDPOINT",
+        "RANKBRIDGE_OIDC_TOKEN_ENDPOINT", "RANKBRIDGE_OIDC_CLIENT_ID",
+        "RANKBRIDGE_OIDC_CLIENT_SECRET", "RANKBRIDGE_OIDC_REDIRECT_URI",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    response = client.get("/auth/login")
+    assert response.status_code == 503
+    assert "not configured" in response.json()["detail"]
+
+
+def test_login_rejects_non_https_oidc_configuration(client, monkeypatch):
+    values = {
+        "RANKBRIDGE_OIDC_ISSUER": "https://issuer.example.test/",
+        "RANKBRIDGE_OIDC_AUDIENCE": "rankbridge",
+        "RANKBRIDGE_OIDC_JWKS_URI": "https://issuer.example.test/jwks",
+        "RANKBRIDGE_OIDC_AUTHORIZATION_ENDPOINT": "http://issuer.example.test/authorize",
+        "RANKBRIDGE_OIDC_TOKEN_ENDPOINT": "https://issuer.example.test/token",
+        "RANKBRIDGE_OIDC_CLIENT_ID": "client",
+        "RANKBRIDGE_OIDC_CLIENT_SECRET": "secret",
+        "RANKBRIDGE_OIDC_REDIRECT_URI": "https://app.example.test/auth/callback",
+    }
+    for key, value in values.items():
+        monkeypatch.setenv(key, value)
+    response = client.get("/auth/login")
+    assert response.status_code == 503
+    assert "HTTPS" in response.json()["detail"]
+
+
+def create_session(client):
+    with api._connect(client.app.state.database_path) as db:
+        org_id, user_id = create_organization(
+            db, name="Auth Test", identity_provider="test-idp",
+            external_subject="auth-user",
+        )
+        session, token = create_browser_session(
+            db, user_id=user_id, organization_id=org_id,
+        )
+    return session, token
+
+
+def test_me_requires_valid_browser_session_and_returns_csrf(client):
+    session, token = create_session(client)
+    cookies = {"rb_session": token, "rb_csrf": session.csrf_token}
+    response = client.get("/auth/me", cookies=cookies)
+    assert response.status_code == 200
+    assert response.json()["user_id"] == session.user_id
+    assert response.json()["organization_id"] == session.organization_id
+    assert response.json()["csrf_token"] == session.csrf_token
+
+
+def test_logout_requires_csrf_and_revokes_session(client):
+    session, token = create_session(client)
+    cookies = {"rb_session": token, "rb_csrf": session.csrf_token}
+
+    denied = client.post("/auth/logout", cookies=cookies, headers={"X-CSRF-Token": "wrong"})
+    assert denied.status_code == 403
+
+    logged_out = client.post(
+        "/auth/logout", cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert logged_out.status_code == 200
+    assert logged_out.json() == {"logged_out": True}
+    assert client.get("/auth/me", cookies=cookies).status_code == 401
+
+
+def test_callback_rejects_missing_or_mismatched_state(client):
+    assert client.get("/auth/callback?code=abc&state=xyz").status_code == 400
+    response = client.get(
+        "/auth/callback?code=abc&state=xyz",
+        cookies={"rb_oidc_state": "different-state"},
+    )
+    assert response.status_code == 400
