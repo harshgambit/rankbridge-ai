@@ -38,7 +38,7 @@ def _lease_until(seconds: int) -> str:
 
 def claim_next_job(
     db_path: str, *, worker_id: str, lease_seconds: int = 300,
-    max_attempts: int = MAX_ATTEMPTS,
+    max_attempts: int = MAX_ATTEMPTS, max_concurrent_per_tenant: int = 1,
 ) -> dict | None:
     """Atomically claim the oldest queued job or recover an expired lease."""
     now = _now()
@@ -62,16 +62,26 @@ def claim_next_job(
         )
         row = db.execute(
             """SELECT q.audit_id, q.max_pages, q.max_depth, q.timeout,
-                      q.attempt_count, a.project_id, p.base_url
+                      q.attempt_count, a.project_id, p.base_url, p.organization_id
                FROM audit_queue q
                JOIN audits a ON a.id = q.audit_id
                JOIN projects p ON p.id = a.project_id
                WHERE q.attempt_count < ?
                  AND (q.status = 'queued'
                       OR (q.status = 'running' AND q.lease_expires_at < ?))
+                 AND (
+                   SELECT COUNT(*)
+                   FROM audit_queue active_q
+                   JOIN audits active_a ON active_a.id = active_q.audit_id
+                   JOIN projects active_p ON active_p.id = active_a.project_id
+                   WHERE COALESCE(active_p.organization_id, '__local__')
+                         = COALESCE(p.organization_id, '__local__')
+                     AND active_q.status = 'running'
+                     AND active_q.lease_expires_at > ?
+                 ) < ?
                ORDER BY q.created_at ASC, q.audit_id ASC
                LIMIT 1""",
-            (max_attempts, now),
+            (max_attempts, now, now, max_concurrent_per_tenant),
         ).fetchone()
         if row is None:
             db.commit()
@@ -93,6 +103,7 @@ def claim_next_job(
             "audit_id": row["audit_id"],
             "project_id": row["project_id"],
             "target": row["base_url"],
+            "organization_id": row["organization_id"],
             "options": AuditOptions(
                 max_pages=row["max_pages"],
                 max_depth=row["max_depth"],
@@ -195,12 +206,17 @@ def process_next_job(
     db_path: str, *, audit_function: Callable = audit_site,
     worker_id: str | None = None, lease_seconds: int | None = None,
     max_attempts: int = MAX_ATTEMPTS,
+    max_concurrent_per_tenant: int | None = None,
 ) -> bool:
     """Process one job. Returns False when the queue is empty."""
     worker = worker_id or "inline-" + uuid.uuid4().hex
     lease = lease_seconds or int(os.getenv("RANKBRIDGE_WORKER_LEASE_SECONDS", "300"))
+    concurrency = max_concurrent_per_tenant or int(
+        os.getenv("RANKBRIDGE_TENANT_MAX_CONCURRENT_AUDITS", "1")
+    )
     job = claim_next_job(
         db_path, worker_id=worker, lease_seconds=lease, max_attempts=max_attempts,
+        max_concurrent_per_tenant=concurrency,
     )
     if job is None:
         return False
@@ -231,11 +247,13 @@ def run_worker() -> None:
     worker_id = "worker-" + uuid.uuid4().hex
     poll_seconds = max(0.2, float(os.getenv("RANKBRIDGE_WORKER_POLL_SECONDS", "2")))
     lease_seconds = max(30, int(os.getenv("RANKBRIDGE_WORKER_LEASE_SECONDS", "300")))
+    max_concurrent = max(1, int(os.getenv("RANKBRIDGE_TENANT_MAX_CONCURRENT_AUDITS", "1")))
     print("RankBridge audit worker started.")
     while True:
         try:
             worked = process_next_job(
                 db_path, worker_id=worker_id, lease_seconds=lease_seconds,
+                max_concurrent_per_tenant=max_concurrent,
             )
             if not worked:
                 time.sleep(poll_seconds)
