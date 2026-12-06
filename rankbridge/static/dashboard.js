@@ -45,6 +45,37 @@
     target.classList.toggle("error", error);
   }
 
+  async function loadVisibilityImports() {
+    const root = $("#visibility-imports");
+    if (!root) return;
+    const imports = await request("/v1/visibility?limit=20");
+    root.replaceChildren();
+    if (!imports.length) {
+      root.append(node("p", "empty-state", "No Search Console imports yet."));
+      return;
+    }
+    imports.forEach((item) => {
+      const card = node("article", "visibility-card");
+      const heading = node("div", "visibility-card-heading");
+      heading.append(
+        node("strong", "", item.source_name),
+        node("span", "muted", new Date(item.created_at).toLocaleString())
+      );
+      const report = item.report || {};
+      const metrics = node("div", "visibility-metrics");
+      metrics.append(
+        node("div", "", String(report.clicks ?? 0) + " clicks"),
+        node("div", "", Number(report.impressions || 0).toLocaleString() + " impressions"),
+        node("div", "", (Number(report.ctr || 0) * 100).toFixed(2) + "% CTR"),
+        node("div", "", Number(report.average_position || 0).toFixed(2) + " avg. position")
+      );
+      card.append(heading, metrics,
+        node("p", "muted", String(report.rows_imported || 0) + " rows imported · " +
+          (report.dimension || "unknown") + " dimension"));
+      root.append(card);
+    });
+  }
+
   async function loadProjects() {
     const projects = await request("/v1/projects");
     projectsRoot.replaceChildren();
@@ -184,6 +215,7 @@
       connectPanel.hidden = true;
       workspace.hidden = false;
       await loadProjects();
+      await loadVisibilityImports();
     } catch (_) {
       // No browser session: retain the API-key connection option.
     }
@@ -195,12 +227,39 @@
     apiKey = input.value.trim();
     try {
       await loadProjects();
+      await loadVisibilityImports();
       connectPanel.hidden = true;
       workspace.hidden = false;
       input.value = "";
     } catch (error) {
       apiKey = "";
       showMessage("#connect-message", error.message, true);
+    }
+  });
+
+  $("#visibility-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const file = $("#visibility-file").files[0];
+    if (!file) return;
+    if (file.size > 1_000_000) {
+      showMessage("#visibility-message", "CSV must be no larger than 1 MB.", true);
+      return;
+    }
+    const submit = event.currentTarget.querySelector("button[type=submit]");
+    submit.disabled = true;
+    try {
+      const csvText = await file.text();
+      await request("/v1/visibility/import", {
+        method: "POST",
+        body: JSON.stringify({csv_text: csvText, source_name: file.name})
+      });
+      event.currentTarget.reset();
+      showMessage("#visibility-message", "Search Console data imported successfully.");
+      await loadVisibilityImports();
+    } catch (error) {
+      showMessage("#visibility-message", error.message, true);
+    } finally {
+      submit.disabled = false;
     }
   });
 
