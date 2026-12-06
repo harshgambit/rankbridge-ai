@@ -150,16 +150,17 @@ def test_wordpress_ai_draft_requires_matching_audit_finding(tmp_path, monkeypatc
         client, organization_id, audit_id="wp-other-page-audit",
         finding_url="https://example.com/another-page/",
     )
+    post = {
+        "id": 7, "status": "publish", "link": "https://example.com/seo-basics/",
+        "title": {"rendered": "Title"}, "excerpt": {"rendered": "Excerpt"},
+        "content": {"rendered": "Content"},
+    }
     monkeypatch.setattr(
-        httpx, "get",
-        lambda url, **kwargs: SimpleNamespace(
+        httpx, "stream",
+        lambda method, url, **kwargs: nullcontext(SimpleNamespace(
             raise_for_status=lambda: None,
-            json=lambda: {
-                "id": 7, "status": "publish", "link": "https://example.com/seo-basics/",
-                "title": {"rendered": "Title"}, "excerpt": {"rendered": "Excerpt"},
-                "content": {"rendered": "Content"},
-            },
-        ),
+            iter_bytes=lambda: [json.dumps(post).encode("utf-8")],
+        )),
     )
     response = client.post(
         "/v1/integrations/wordpress/drafts",
