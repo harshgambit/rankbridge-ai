@@ -1598,6 +1598,14 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             "analysis": json.loads(row["analysis_json"]),
         }
 
+    def wordpress_staging_write_allowed(site_url: str) -> bool:
+        """Require an explicit hostname allowlist before any WordPress mutation."""
+        from urllib.parse import urlsplit
+        configured = os.getenv("RANKBRIDGE_WORDPRESS_STAGING_HOSTS", "")
+        allowed = {host.strip().lower().rstrip(".") for host in configured.split(",") if host.strip()}
+        hostname = (urlsplit(site_url).hostname or "").lower().rstrip(".")
+        return bool(hostname and hostname in allowed)
+
     def wordpress_encryption_key() -> str:
         key = os.getenv("RANKBRIDGE_TOKEN_ENCRYPTION_KEY", "")
         if not key:
@@ -1619,6 +1627,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         require_browser_principal(principal)
         require_scope(principal, "audits:write")
+        if payload.allow_writes and not wordpress_staging_write_allowed(payload.site_url):
+            raise HTTPException(status_code=403, detail="WordPress write mode is restricted to explicitly allowlisted staging hosts. Set RANKBRIDGE_WORDPRESS_STAGING_HOSTS to the exact staging hostname.")
         try:
             validate_public_url(payload.site_url)
         except ValueError as exc:
@@ -2103,6 +2113,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             raise HTTPException(status_code=404, detail="WordPress is not connected.")
         if not connection.write_enabled:
             raise HTTPException(status_code=403, detail="WordPress write mode is not enabled for this connection.")
+        if not wordpress_staging_write_allowed(connection.site_url):
+            raise HTTPException(status_code=403, detail="WordPress writes are blocked because this host is not in RANKBRIDGE_WORDPRESS_STAGING_HOSTS.")
         if draft is None:
             raise HTTPException(status_code=404, detail="WordPress draft not found.")
         if draft["decision"] != "approved":
@@ -2207,6 +2219,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             raise HTTPException(status_code=404, detail="WordPress is not connected.")
         if not connection.write_enabled:
             raise HTTPException(status_code=403, detail="WordPress write mode is not enabled for this connection.")
+        if not wordpress_staging_write_allowed(connection.site_url):
+            raise HTTPException(status_code=403, detail="WordPress rollback is blocked because this host is not in RANKBRIDGE_WORDPRESS_STAGING_HOSTS.")
         if execution is None or execution["status"] != "applied":
             raise HTTPException(status_code=409, detail="Only a verified applied draft can be rolled back.")
         if execution["site_url"] != connection.site_url:
