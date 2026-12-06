@@ -12,6 +12,7 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install -e ".[dev]"
       - run: pytest
+      - run: python -m pip wheel . --no-deps --wheel-dir dist
   mcp-import:
     runs-on: ubuntu-latest
     steps:
