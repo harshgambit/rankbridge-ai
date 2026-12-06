@@ -128,6 +128,9 @@ The API provides:
 - `GET /health` — public health check
 - `GET /v1/events` — tenant-scoped activity history (requires `audits:read`)
 - `POST /v1/projects` and `GET /v1/projects` — create/list projects
+- `POST /v1/projects/{project_id}/domain-verifications` — issue a one-time HTTPS file challenge
+- `GET /v1/projects/{project_id}/domain-verifications` — inspect verification status
+- `POST /v1/projects/{project_id}/domain-verifications/{verification_id}/verify` — verify the challenge file
 - `POST /v1/projects/{project_id}/audits` — queue a bounded read-only audit
 - `GET /v1/audits/{audit_id}` — inspect job status and completed report
 - `GET /v1/audits/{audit_id}/progress` — read the latest durable crawl stage and page counters
@@ -475,6 +478,19 @@ same persistent volume. For local development, start `rankbridge-api` first, the
 `RANKBRIDGE_DATABASE_PATH`). This is a single-node SQLite queue,
 not a horizontally scalable multi-host queue; use a managed queue/database
 architecture before running multiple worker hosts.
+
+## Project domain ownership verification
+
+Project owners can request an HTTPS file challenge for the exact hostname in
+the project URL. RankBridge returns a one-time token and a path under
+`/.well-known/rankbridge-verification/`; publish the token as the exact UTF-8
+file contents, then call the verify endpoint. Challenges expire after 24 hours,
+and creating a new challenge invalidates older pending challenges. Tokens are
+stored only as SHA-256 hashes and are returned only when first created.
+Verification requests do not follow redirects, require a public HTTPS host and
+limit the response body to 512 bytes. This proves control of that hostname at
+verification time; it does not prove search-engine ownership or guarantee
+future control. DNS TXT verification remains a possible alternative.
 
 ## Historical data retention
 
