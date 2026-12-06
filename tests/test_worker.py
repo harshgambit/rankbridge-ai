@@ -286,3 +286,36 @@ def test_worker_cannot_write_progress_after_losing_job_lease(tmp_path):
         ).fetchone()
     assert progress["stage"] == "starting"
     assert progress["pages_crawled"] == 0
+
+
+
+def test_default_audit_worker_streams_crawl_progress_into_durable_state(tmp_path, monkeypatch):
+    from rankbridge import worker
+
+    path = make_database(tmp_path)
+
+    def fake_audit(target, options, *, progress_callback):
+        progress_callback({
+            "stage": "crawling", "pages_crawled": 3,
+            "pages_skipped": 1, "pages_discovered": 8,
+        })
+        progress_callback({
+            "stage": "analyzing", "pages_crawled": 3,
+            "pages_skipped": 1, "pages_discovered": 3,
+        })
+        return AuditReport(target=target, pages_crawled=3)
+
+    monkeypatch.setattr(worker, "audit_site", fake_audit)
+    assert process_next_job(
+        path, worker_id="progress-integration",
+        audit_function=worker.audit_site, lease_seconds=30,
+    )
+    with api._connect(path) as db:
+        progress = db.execute(
+            "SELECT stage, pages_crawled, pages_skipped, pages_discovered "
+            "FROM audit_progress WHERE audit_id = 'worker-audit'"
+        ).fetchone()
+    assert progress["stage"] == "completed"
+    assert progress["pages_crawled"] == 3
+    assert progress["pages_skipped"] == 1
+    assert progress["pages_discovered"] == 3
