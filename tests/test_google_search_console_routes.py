@@ -1,0 +1,163 @@
+import base64
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from rankbridge import api
+from rankbridge.browser_auth import create_browser_session
+from rankbridge.tenancy import create_organization
+
+
+API_KEY = "gsc-route-test-key-with-at-least-24-chars"
+ENCRYPTION_KEY = base64.urlsafe_b64encode(b"0123456789abcdef0123456789abcdef").decode()
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_COOKIE_SECURE", "false")
+    application = api.create_app(
+        api_key=API_KEY,
+        database_path=str(tmp_path / "gsc-routes.sqlite3"),
+    )
+    return TestClient(application)
+
+
+def configure_google(monkeypatch):
+    values = {
+        "RANKBRIDGE_GSC_CLIENT_ID": "google-client-id",
+        "RANKBRIDGE_GSC_CLIENT_SECRET": "google-client-secret",
+        "RANKBRIDGE_GSC_REDIRECT_URI": "https://app.example.test/integrations/google-search-console/callback",
+        "RANKBRIDGE_TOKEN_ENCRYPTION_KEY": ENCRYPTION_KEY,
+    }
+    for key, value in values.items():
+        monkeypatch.setenv(key, value)
+    return values
+
+
+def create_browser_identity(client, subject="gsc-user"):
+    with api._connect(client.app.state.database_path) as db:
+        organization_id, user_id = create_organization(
+            db, name="GSC workspace", identity_provider="test-idp",
+            external_subject=subject,
+        )
+        session, token = create_browser_session(
+            db, user_id=user_id, organization_id=organization_id,
+        )
+    return organization_id, session, {
+        "rb_session": token,
+        "rb_csrf": session.csrf_token,
+    }
+
+
+def test_gsc_connect_requires_a_browser_user(client):
+    response = client.get(
+        "/integrations/google-search-console/connect",
+        headers={"Authorization": f"Bearer {API_KEY}"},
+    )
+    assert response.status_code == 403
+
+
+def test_gsc_oauth_connect_properties_and_disconnect(client, monkeypatch):
+    configure_google(monkeypatch)
+    organization_id, session, cookies = create_browser_identity(client)
+    login = client.get(
+        "/integrations/google-search-console/connect",
+        cookies=cookies,
+        follow_redirects=False,
+    )
+    assert login.status_code == 302
+    assert login.headers["location"].startswith("https://accounts.google.com/o/oauth2/v2/auth")
+    state = parse_qs(urlparse(login.headers["location"]).query)["state"][0]
+    assert login.cookies["rb_gsc_state"] == state
+
+    def fake_post(url, **kwargs):
+        assert url == "https://oauth2.googleapis.com/token"
+        if kwargs["data"]["grant_type"] == "authorization_code":
+            assert kwargs["data"]["code_verifier"]
+            return SimpleNamespace(
+                raise_for_status=lambda: None,
+                json=lambda: {"access_token": "short-lived-access", "refresh_token": "long-lived-refresh", "scope": "https://www.googleapis.com/auth/webmasters.readonly"},
+            )
+        assert kwargs["data"]["grant_type"] == "refresh_token"
+        assert kwargs["data"]["refresh_token"] == "long-lived-refresh"
+        return SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"access_token": "refreshed-access"},
+        )
+
+    def fake_get(url, **kwargs):
+        assert url == "https://searchconsole.googleapis.com/webmasters/v3/sites"
+        assert kwargs["headers"]["Authorization"] == "Bearer refreshed-access"
+        return SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"siteEntry": [
+                {"siteUrl": "https://example.com/", "permissionLevel": "siteOwner"},
+                {"siteUrl": "sc-domain:example.org", "permissionLevel": "siteFullUser"},
+            ]},
+        )
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx, "get", fake_get)
+    callback = client.get(
+        "/integrations/google-search-console/callback",
+        params={"code": "google-code", "state": state},
+        cookies={**cookies, "rb_gsc_state": state},
+        follow_redirects=False,
+    )
+    assert callback.status_code == 303
+    assert callback.headers["location"] == "/dashboard?gsc=connected"
+
+    with api._connect(client.app.state.database_path) as db:
+        stored = db.execute(
+            "SELECT refresh_token_ciphertext FROM gsc_connections WHERE organization_id = ?",
+            (organization_id,),
+        ).fetchone()[0]
+    assert b"long-lived-refresh" not in stored
+
+    properties = client.get(
+        "/v1/integrations/google-search-console/properties", cookies=cookies
+    )
+    assert properties.status_code == 200
+    assert properties.json()["properties"] == [
+        {"site_url": "https://example.com/", "permission_level": "siteOwner", "is_owner": True},
+        {"site_url": "sc-domain:example.org", "permission_level": "siteFullUser", "is_owner": False},
+    ]
+
+    disconnected = client.delete(
+        "/v1/integrations/google-search-console",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert disconnected.status_code == 200
+    assert disconnected.json() == {"disconnected": True}
+
+
+def test_gsc_callback_rejects_state_cookie_mismatch(client, monkeypatch):
+    configure_google(monkeypatch)
+    _, _, cookies = create_browser_identity(client, subject="state-mismatch")
+    login = client.get(
+        "/integrations/google-search-console/connect",
+        cookies=cookies,
+        follow_redirects=False,
+    )
+    state = parse_qs(urlparse(login.headers["location"]).query)["state"][0]
+    response = client.get(
+        "/integrations/google-search-console/callback",
+        params={"code": "code", "state": state},
+        cookies={**cookies, "rb_gsc_state": "wrong-state"},
+    )
+    assert response.status_code == 400
+
+
+def test_gsc_integration_is_disabled_without_configuration(client, monkeypatch):
+    for key in (
+        "RANKBRIDGE_GSC_CLIENT_ID", "RANKBRIDGE_GSC_CLIENT_SECRET",
+        "RANKBRIDGE_GSC_REDIRECT_URI", "RANKBRIDGE_TOKEN_ENCRYPTION_KEY",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    _, _, cookies = create_browser_identity(client, subject="not-configured")
+    response = client.get("/integrations/google-search-console/connect", cookies=cookies)
+    assert response.status_code == 503
