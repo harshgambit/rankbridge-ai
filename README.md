@@ -185,3 +185,22 @@ audits and does not promise rankings or AI citations.
 
 See [PRODUCT_ROADMAP.md](PRODUCT_ROADMAP.md) for the full AI, SaaS, search
 visibility and approval-controlled automation roadmap.
+
+
+## OIDC identity verification foundation (optional)
+
+Install the authentication extra with `python -m pip install -e ".[auth]"`. The
+provider-neutral `rankbridge.oidc.verify_id_token` helper validates RS256 ID
+tokens using a configured issuer, audience and trusted JWKS URL. It checks
+signature, issuer, audience, expiry, issued-at time, subject, nonce, and the
+authorized-party claim when multiple audiences are present. Tokens and login
+nonces are size/strength bounded; the helper returns email verification as an
+explicit boolean rather than assuming an email address is verified.
+
+This is **not a complete login system**. It does not implement authorization
+redirects, code exchange, state/nonce persistence, browser sessions, CSRF
+protection, logout, invitations or user provisioning. A production integration
+must use a vetted OIDC authorization-code flow with PKCE, one-time state and
+nonce, secure HttpOnly/SameSite cookies, session rotation, CSRF defenses, issuer
+allowlisting and deployment-level HTTPS. The JWKS URL must be trusted operator
+configuration and must never be taken from an unverified token.
