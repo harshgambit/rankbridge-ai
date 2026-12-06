@@ -512,7 +512,7 @@ future control. DNS TXT verification remains a possible alternative.
 When Google Search Console is connected, a browser user can create an automatic
 refresh schedule from the dashboard. Choose an owner-level property, query or
 page dimension, a 7–90 day lookback window, and a frequency from 6 hours to
-7 days. The worker checks due schedules once per minute and processes up to three
+7 days. The worker checks due schedules once per minute and processes one
 per pass. Each workspace can have five active schedules by default; operators
 can change this cap with `RANKBRIDGE_TENANT_MAX_GSC_SCHEDULES`. Each snapshot uses final Search Analytics data ending three days
 before the run date to avoid relying on the freshest provisional days.
