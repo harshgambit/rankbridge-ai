@@ -29,13 +29,15 @@ The audit writes `rankbridge-report.json` and `rankbridge-report.html`. The fixe
 - Explicit robots.txt retrieval status notes
 - HTTP response status
 - Missing or unusually long page titles
-- Missing meta descriptions and canonical links\n- Invalid or cross-host canonical URL signals for manual review\n- Duplicate titles and meta descriptions across crawled pages
+- Missing meta descriptions and canonical links\n- Invalid, relative, cross-host, and multiple canonical declarations
+- Sitemap-versus-canonical mismatches for manual review\n- Duplicate titles and meta descriptions across crawled pages
 - Missing H1 headings and basic heading structure
 - Images with missing or empty alt attributes
 - Internal links and main-content landmark presence
 - Confirmed broken internal links when the destination was also fetched and returned HTTP 4xx/5xx (unfetched links are not guessed to be broken)
 - Robots meta `noindex` directives
 - HTTP `X-Robots-Tag: noindex` response headers
+- All detected `robots` and `googlebot` meta declarations, rather than only the first tag
 - Report section separating crawl permission, sitemap coverage, redirect observations, canonical signals, and noindex directives
 - JSON-LD syntax parsing
 
@@ -61,7 +63,7 @@ AEO heuristics are advisory, not a measure of whether an AI system will cite a p
 
 ## Project status
 
-Early MVP: Python CLI, crawler, sitemap seeding, deterministic audit engine, JSON/HTML reporting, preview-only fix planner, site-wide duplicate metadata detection, canonical URL checks, response-header preservation, `X-Robots-Tag` indexability checks, sitemap coverage, robots exclusions, redirect response reporting, and evidence-based broken internal-link detection. JavaScript rendering, authenticated API, hosted dashboard, CMS integrations, approved fix execution, historical monitoring, and MCP server are planned—not yet implemented.
+Early MVP: Python CLI, crawler, sitemap seeding, deterministic audit engine, JSON/HTML reporting, preview-only fix planner, site-wide duplicate metadata detection, canonical URL checks, response-header preservation, `X-Robots-Tag` indexability checks, sitemap coverage, robots exclusions, redirect response reporting, evidence-based broken internal-link detection, and improved canonical/robots directive analysis. JavaScript rendering, authenticated API, hosted dashboard, CMS integrations, approved fix execution, historical monitoring, and MCP server are planned—not yet implemented.
 
 ## Development
 
