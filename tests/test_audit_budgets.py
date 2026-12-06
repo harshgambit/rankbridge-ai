@@ -45,6 +45,10 @@ def add_audit_usage(client, organization_id, project_id, *, audit_id, pages, sta
 
 def test_monthly_requested_page_budget_is_tenant_scoped(tmp_path, monkeypatch):
     monkeypatch.setenv("RANKBRIDGE_TENANT_MONTHLY_PAGE_BUDGET", "10")
+    monkeypatch.setattr(
+        api, "audit_site",
+        lambda target, options: AuditReport(target=target, pages_crawled=1),
+    )
     application = api.create_app(
         api_key=OPERATOR_KEY,
         database_path=str(tmp_path / "tenant-budget.sqlite3"),
@@ -55,10 +59,6 @@ def test_monthly_requested_page_budget_is_tenant_scoped(tmp_path, monkeypatch):
     add_audit_usage(
         client, org_a, project_a, audit_id="budget-audit-a",
         pages=10, status="completed",
-    )
-    monkeypatch.setattr(
-        api, "audit_site",
-        lambda target, options: AuditReport(target=target, pages_crawled=1),
     )
 
     blocked = client.post(
