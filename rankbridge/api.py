@@ -13,6 +13,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import FileResponse, JSONResponse
@@ -26,6 +27,7 @@ from .models import AuditReport
 from .tenancy import authenticate_tenant_api_key, create_organization, initialize_tenant_schema
 from .visibility import build_visibility_report
 from .google_search_console import initialize_gsc_schema
+from .fixes import build_fix_plan
 
 
 ALL_SCOPES = frozenset({"projects:read", "projects:write", "audits:read", "audits:write"})
@@ -118,6 +120,17 @@ class GSCAnalyticsCompare(GSCAnalyticsSync):
         return self
 
 
+class FixDecisionUpdate(BaseModel):
+    proposal_id: str = Field(min_length=24, max_length=24, pattern="^[a-f0-9]{24}$")
+    decision: Literal["approved", "rejected", "pending"]
+    comment: str = Field(default="", max_length=500)
+
+    @field_validator("comment")
+    @classmethod
+    def normalize_comment(cls, value: str) -> str:
+        return value.strip()
+
+
 class AuditRead(BaseModel):
     id: str
     project_id: str
@@ -179,6 +192,21 @@ def _initialize_database(db_path: str) -> None:
         db.execute("""
             CREATE INDEX IF NOT EXISTS idx_gsc_syncs_org_created
             ON gsc_syncs(organization_id, created_at DESC)
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS fix_decisions (
+                proposal_id TEXT PRIMARY KEY,
+                audit_id TEXT NOT NULL REFERENCES audits(id) ON DELETE CASCADE,
+                organization_id TEXT,
+                actor_user_id TEXT,
+                decision TEXT NOT NULL CHECK(decision IN ('approved', 'rejected', 'pending')),
+                comment TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            )
+        """)
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_fix_decisions_audit
+            ON fix_decisions(audit_id, updated_at DESC)
         """)
         db.execute("""
             CREATE TABLE IF NOT EXISTS ai_analyses (
@@ -1234,6 +1262,107 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             error=row["error"],
         )
 
+
+    def _audit_fix_plan(audit_id: str, principal: RequestPrincipal):
+        sql = (
+            "SELECT a.id, a.report_json FROM audits a "
+            "JOIN projects p ON p.id = a.project_id WHERE a.id = ?"
+        )
+        params: tuple = (audit_id,)
+        if not principal.operator:
+            sql += " AND p.organization_id = ?"
+            params += (principal.organization_id,)
+        with _connect(db_path) as db:
+            row = db.execute(sql, params).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Audit not found.")
+        if not row["report_json"]:
+            raise HTTPException(status_code=409, detail="Audit must be completed before generating a fix plan.")
+        report = AuditReport.model_validate_json(row["report_json"])
+        return build_fix_plan(report)
+
+    def _fix_proposal_id(audit_id: str, proposal) -> str:
+        import hashlib
+        identity = audit_id + ":" + proposal.finding_code + ":" + proposal.url
+        return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
+
+    @app.get("/v1/audits/{audit_id}/fix-plan", dependencies=auth)
+    def get_audit_fix_plan(
+        audit_id: str,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_scope(principal, "audits:read")
+        plan = _audit_fix_plan(audit_id, principal)
+        with _connect(db_path) as db:
+            sql = "SELECT proposal_id, decision, comment, updated_at FROM fix_decisions WHERE audit_id = ?"
+            params: tuple = (audit_id,)
+            if not principal.operator:
+                sql += " AND organization_id = ?"
+                params += (principal.organization_id,)
+            decisions = {
+                row["proposal_id"]: dict(row)
+                for row in db.execute(sql, params).fetchall()
+            }
+        proposals = []
+        for proposal in plan.proposals:
+            proposal_id = _fix_proposal_id(audit_id, proposal)
+            decision = decisions.get(proposal_id)
+            proposals.append({
+                "proposal_id": proposal_id,
+                **proposal.model_dump(),
+                "decision": decision["decision"] if decision else "pending",
+                "decision_comment": decision["comment"] if decision else "",
+                "decision_updated_at": decision["updated_at"] if decision else None,
+                "execution_status": "not_implemented",
+            })
+        return {
+            "audit_id": audit_id,
+            "target": plan.target,
+            "generated_at": plan.generated_at,
+            "proposals": proposals,
+            "unsupported_findings": plan.unsupported_findings,
+            "disclaimer": plan.disclaimer,
+            "execution_note": "Approvals record human decisions only. No website, CMS, files or metadata are changed.",
+        }
+
+    @app.post("/v1/audits/{audit_id}/fix-decisions", dependencies=auth)
+    def decide_audit_fix(
+        audit_id: str,
+        payload: FixDecisionUpdate,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_scope(principal, "audits:write")
+        plan = _audit_fix_plan(audit_id, principal)
+        proposal_ids = {_fix_proposal_id(audit_id, proposal) for proposal in plan.proposals}
+        if payload.proposal_id not in proposal_ids:
+            raise HTTPException(status_code=404, detail="Fix proposal not found for this audit.")
+        updated_at = _now()
+        with _connect(db_path) as db:
+            db.execute(
+                """INSERT INTO fix_decisions
+                   (proposal_id, audit_id, organization_id, actor_user_id, decision, comment, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(proposal_id) DO UPDATE SET
+                     decision = excluded.decision,
+                     comment = excluded.comment,
+                     actor_user_id = excluded.actor_user_id,
+                     updated_at = excluded.updated_at""",
+                (payload.proposal_id, audit_id, principal.organization_id,
+                 principal.actor_user_id, payload.decision, payload.comment, updated_at),
+            )
+            record_tenant_event(
+                db, principal, action="audit.fix_decision.updated",
+                resource_type="fix_proposal", resource_id=payload.proposal_id,
+                metadata={"audit_id": audit_id, "decision": payload.decision},
+            )
+        return {
+            "audit_id": audit_id,
+            "proposal_id": payload.proposal_id,
+            "decision": payload.decision,
+            "comment": payload.comment,
+            "updated_at": updated_at,
+            "execution_status": "not_implemented",
+        }
 
     @app.post("/v1/audits/{audit_id}/analyze-ai", status_code=201, dependencies=auth)
     def analyze_audit_ai(
