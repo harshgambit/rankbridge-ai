@@ -218,3 +218,39 @@ def test_tenant_key_cannot_read_another_organizations_audit(client):
         )
     response = client.get("/v1/audits/private-audit", headers=headers_a)
     assert response.status_code == 404
+
+
+
+def test_tenant_activity_events_are_recorded_and_organization_scoped(client):
+    headers_a, _ = _tenant_headers(client, "event-tenant-a")
+    headers_b, _ = _tenant_headers(client, "event-tenant-b")
+
+    project_a = client.post(
+        "/v1/projects", headers=headers_a,
+        json={"name": "Event site A", "base_url": "https://a.example.com"},
+    )
+    project_b = client.post(
+        "/v1/projects", headers=headers_b,
+        json={"name": "Event site B", "base_url": "https://b.example.com"},
+    )
+    assert project_a.status_code == 201
+    assert project_b.status_code == 201
+
+    events_a = client.get("/v1/events", headers=headers_a)
+    assert events_a.status_code == 200
+    assert len(events_a.json()) == 1
+    assert events_a.json()[0]["action"] == "project.created"
+    assert events_a.json()[0]["resource_id"] == project_a.json()["id"]
+    assert events_a.json()[0]["metadata"] == {"name": "Event site A"}
+
+    events_b = client.get("/v1/events", headers=headers_b)
+    assert len(events_b.json()) == 1
+    assert events_b.json()[0]["resource_id"] == project_b.json()["id"]
+
+
+def test_activity_event_endpoint_requires_audit_read_scope(client):
+    read_project_only, _ = _tenant_headers(
+        client, "events-no-audit-scope", scopes=("projects:read",)
+    )
+    response = client.get("/v1/events", headers=read_project_only)
+    assert response.status_code == 403
