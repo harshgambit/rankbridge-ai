@@ -1,7 +1,8 @@
-"""Read-only WordPress REST API connection storage.
+"""Encrypted WordPress connection storage.
 
 WordPress Application Passwords inherit the WordPress user's capabilities.
-This adapter only performs GET requests; credentials are encrypted at rest.
+The API defaults to read-only and can enable narrowly scoped post updates only
+when the operator explicitly opts in with a restricted custom role.
 """
 from __future__ import annotations
 
@@ -175,8 +176,8 @@ def get_wordpress_connection_metadata(
         return None
     capabilities = json.loads(row["capabilities_json"])
     write_capabilities = (
-        "edit_posts", "edit_pages", "publish_posts", "delete_posts",
-        "manage_options", "upload_files",
+        "edit_posts", "edit_published_posts", "edit_pages", "publish_posts",
+        "delete_posts", "delete_others_posts", "manage_options", "upload_files",
     )
     return {
         "site_url": row["site_url"],
