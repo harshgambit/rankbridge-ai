@@ -25,9 +25,6 @@ services:
       retries: 3
       start_period: 20s
 
-volumes:
-  rankbridge-data:
-
   rankbridge-worker:
     build: .
     image: rankbridge-ai:local
@@ -44,3 +41,6 @@ volumes:
     depends_on:
       rankbridge:
         condition: service_healthy
+
+volumes:
+  rankbridge-data:
