@@ -132,7 +132,9 @@ The API provides:
 
 Send `Authorization: Bearer $RANKBRIDGE_API_KEY` with every `/v1` request. The server refuses to start without a configured key of at least 24 characters. SQLite persists project and audit history.
 
-**Deployment limits:** this is a self-hosted single-operator MVP. Background jobs run in the API process and are not durable across a process crash; project records are not yet multi-tenant isolated. Do not expose it publicly until adding domain ownership verification, network egress controls, rate limits, durable workers, tenant authorization, HTTPS, secret rotation, backups, and an operational security review. Bind to localhost for local use.
+**Tenant API-key access:** the API also accepts the per-organization keys created by the tenant-key management primitives. Tenant keys are checked for expiry/revocation and their scopes are enforced; project creation, listing, detail, audit submission, history and report retrieval are organization-scoped. A tenant cannot distinguish another organization's resource from a missing resource (404). The configured `RANKBRIDGE_API_KEY` remains a privileged operator key that can access all organizations for local administration and backward compatibility. Keep it secret and never give it to a tenant.
+
+Tenant keys are not yet self-service: organization and key provisioning still requires a trusted bootstrap process. Browser OIDC login, sessions, invitations and dashboard user authentication are not implemented. Background jobs run in-process and are not durable across a crash. This is **not production-ready hosted SaaS**. Before public deployment add verified identity onboarding, domain ownership checks, network egress controls, rate limits, durable workers, HTTPS, secret rotation, backups, operational monitoring and an independent security review. Bind to localhost for local use.
 
 ## MCP server (optional)
 

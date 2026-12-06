@@ -61,15 +61,20 @@ encryption, consent, rate limits and integration tests using mocked providers.
   expiry checks, last-used tracking and organization-bound revocation.
 - [x] Additive project organization ownership column; existing legacy projects
   remain unassigned rather than being silently assigned to a tenant.
-- [ ] Integrate tenant-key authentication and enforce organization scoping on
-  every project, audit, history and dashboard route.
+- [x] Integrate tenant-key authentication and enforce organization scoping on
+  project creation/list/detail, audit submission, history and report retrieval.
+- [x] Enforce per-key read/write scopes and conceal cross-tenant resources as 404.
+- [ ] Replace the privileged operator-key model for hosted deployments; add a
+  trusted provisioning workflow and tenant-safe browser dashboard.
 - [ ] Select and integrate a real OIDC identity provider, sessions and invitations.
 - [ ] Domain verification via DNS TXT and/or controlled file token.
 - [ ] Quotas, abuse controls, backups and deletion/export workflows.
 
-**Security boundary:** the new primitives are not yet wired into the public API.
-The existing single-operator API remains single-operator; do not expose it as a
-multi-tenant SaaS service until route-level authorization and isolation tests pass.
+**Security boundary:** tenant API-key access is now enforced on resource routes,
+but the configured operator key remains a privileged all-tenant credential.
+There is no browser OIDC/session flow or self-service tenant provisioning yet.
+Do not expose this as hosted SaaS before those gates, deployment hardening and
+independent security review are complete.
 
 Do not expose the current single-operator API as a public SaaS before this phase
 is complete and independently security-reviewed.

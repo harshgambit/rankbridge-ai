@@ -1,16 +1,17 @@
-"""Self-hosted HTTP API for RankBridge AI.
+"""Self-hosted HTTP API with organization-scoped API-key authorization.
 
-This MVP uses SQLite and in-process background tasks. It is not yet a
-multi-tenant hosted service or a durable distributed job queue.
+The configured operator key remains a local superuser for backward compatibility.
+Tenant keys are scoped to one organization and are enforced on every project/audit
+resource route. Browser OIDC sessions and public SaaS deployment are not included.
 """
 import hmac
 import json
 import os
 import sqlite3
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Annotated
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, status
 from fastapi.responses import FileResponse
@@ -20,6 +21,17 @@ from pydantic import BaseModel, Field, field_validator
 from .audit import AuditOptions, audit_site
 from .crawler import validate_public_url
 from .models import AuditReport
+from .tenancy import authenticate_tenant_api_key, initialize_tenant_schema
+
+
+ALL_SCOPES = frozenset({"projects:read", "projects:write", "audits:read", "audits:write"})
+
+
+@dataclass(frozen=True)
+class RequestPrincipal:
+    organization_id: str | None
+    scopes: frozenset[str]
+    operator: bool = False
 
 
 class ProjectCreate(BaseModel):
@@ -96,6 +108,7 @@ def _initialize_database(db_path: str) -> None:
             CREATE INDEX IF NOT EXISTS idx_audits_project_created
                 ON audits(project_id, created_at DESC);
         """)
+        initialize_tenant_schema(db)
 
 
 def _run_audit_job(db_path: str, audit_id: str, target: str, options: AuditOptions) -> None:
@@ -110,7 +123,6 @@ def _run_audit_job(db_path: str, audit_id: str, target: str, options: AuditOptio
                 (_now(), serialized, audit_id),
             )
     except Exception:
-        # Do not expose internal exception messages, tokens, or infrastructure details.
         with _connect(db_path) as db:
             db.execute(
                 "UPDATE audits SET status = 'failed', finished_at = ?, error = ? WHERE id = ?",
@@ -127,8 +139,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
 
     app = FastAPI(
         title="RankBridge AI API",
-        version="0.1.0",
-        description="Self-hosted API for read-only SEO and answer-readiness audits.",
+        version="0.2.0",
+        description="Self-hosted SEO audits with organization-scoped API-key access.",
     )
     app.state.database_path = db_path
     static_dir = Path(__file__).parent / "static"
@@ -139,20 +151,41 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         return FileResponse(static_dir / "dashboard.html")
 
     @app.on_event("startup")
-    def require_api_key_on_startup():
+    def require_operator_key_on_startup():
         if not configured_key or len(configured_key) < 24:
             raise RuntimeError("Set RANKBRIDGE_API_KEY to a random secret of at least 24 characters.")
 
-    def authenticate(authorization: Annotated[str | None, Header()] = None) -> None:
-        if not configured_key:
-            raise HTTPException(status_code=503, detail="API credentials are not configured.")
-        expected = "Bearer " + configured_key
-        if authorization is None or not hmac.compare_digest(authorization, expected):
+    def authenticate(authorization: str | None = Header(default=None)) -> RequestPrincipal:
+        if not authorization or not authorization.startswith("Bearer "):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or missing API credentials.",
                 headers={"WWW-Authenticate": "Bearer"},
             )
+        supplied = authorization[7:]
+        if configured_key and hmac.compare_digest(supplied, configured_key):
+            return RequestPrincipal(organization_id=None, scopes=ALL_SCOPES, operator=True)
+        with _connect(db_path) as db:
+            tenant_key = authenticate_tenant_api_key(db, supplied)
+        if tenant_key is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or missing API credentials.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return RequestPrincipal(
+            organization_id=tenant_key.organization_id,
+            scopes=tenant_key.scopes,
+        )
+
+    def require_scope(principal: RequestPrincipal, scope: str) -> None:
+        if scope not in principal.scopes:
+            raise HTTPException(status_code=403, detail="API key does not grant this permission.")
+
+    def project_filter(principal: RequestPrincipal) -> tuple[str, tuple]:
+        if principal.operator:
+            return "", ()
+        return " AND organization_id = ?", (principal.organization_id,)
 
     auth = [Depends(authenticate)]
 
@@ -161,7 +194,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         return {"status": "ok", "service": "rankbridge-ai"}
 
     @app.post("/v1/projects", response_model=ProjectRead, status_code=201, dependencies=auth)
-    def create_project(payload: ProjectCreate):
+    def create_project(payload: ProjectCreate, principal: RequestPrincipal = Depends(authenticate)):
+        require_scope(principal, "projects:write")
         try:
             safe_url = validate_public_url(payload.base_url)
         except ValueError as exc:
@@ -172,42 +206,56 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         )
         with _connect(db_path) as db:
             db.execute(
-                "INSERT INTO projects (id, name, base_url, created_at) VALUES (?, ?, ?, ?)",
-                (project.id, project.name, project.base_url, project.created_at),
+                "INSERT INTO projects (id, name, base_url, created_at, organization_id) VALUES (?, ?, ?, ?, ?)",
+                (project.id, project.name, project.base_url, project.created_at, principal.organization_id),
             )
         return project
 
     @app.get("/v1/projects", response_model=list[ProjectRead], dependencies=auth)
-    def list_projects():
+    def list_projects(principal: RequestPrincipal = Depends(authenticate)):
+        require_scope(principal, "projects:read")
+        clause, params = project_filter(principal)
         with _connect(db_path) as db:
             rows = db.execute(
-                "SELECT id, name, base_url, created_at FROM projects ORDER BY created_at DESC"
+                "SELECT id, name, base_url, created_at FROM projects WHERE 1=1" + clause
+                + " ORDER BY created_at DESC", params,
             ).fetchall()
         return [ProjectRead(**dict(row)) for row in rows]
 
     @app.get("/v1/projects/{project_id}", response_model=ProjectRead, dependencies=auth)
-    def get_project(project_id: str):
+    def get_project(project_id: str, principal: RequestPrincipal = Depends(authenticate)):
+        require_scope(principal, "projects:read")
+        clause, params = project_filter(principal)
         with _connect(db_path) as db:
             row = db.execute(
-                "SELECT id, name, base_url, created_at FROM projects WHERE id = ?",
-                (project_id,),
+                "SELECT id, name, base_url, created_at FROM projects WHERE id = ?" + clause,
+                (project_id, *params),
             ).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="Project not found.")
         return ProjectRead(**dict(row))
 
     @app.get("/v1/projects/{project_id}/audits", response_model=list[AuditRead], dependencies=auth)
-    def list_project_audits(project_id: str, limit: int = 25, offset: int = 0):
+    def list_project_audits(
+        project_id: str, limit: int = 25, offset: int = 0,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_scope(principal, "audits:read")
         if limit < 1 or limit > 100 or offset < 0:
             raise HTTPException(status_code=422, detail="limit must be 1-100 and offset must be non-negative.")
+        clause, params = project_filter(principal)
         with _connect(db_path) as db:
-            exists = db.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone()
+            exists = db.execute(
+                "SELECT 1 FROM projects WHERE id = ?" + clause, (project_id, *params)
+            ).fetchone()
             if exists is None:
                 raise HTTPException(status_code=404, detail="Project not found.")
             rows = db.execute(
-                "SELECT id, project_id, status, created_at, finished_at, report_json, error "
-                "FROM audits WHERE project_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?",
-                (project_id, limit, offset),
+                "SELECT a.id, a.project_id, a.status, a.created_at, a.finished_at, a.report_json, a.error "
+                "FROM audits a JOIN projects p ON p.id = a.project_id "
+                "WHERE a.project_id = ?" + (" AND p.organization_id = ?" if not principal.operator else "")
+                + " ORDER BY a.created_at DESC LIMIT ? OFFSET ?",
+                (project_id, *((principal.organization_id,) if not principal.operator else ()), limit, offset),
             ).fetchall()
         return [
             AuditRead(
@@ -221,20 +269,28 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
 
     @app.post(
         "/v1/projects/{project_id}/audits",
-        response_model=AuditRead,
-        status_code=202,
-        dependencies=auth,
+        response_model=AuditRead, status_code=202, dependencies=auth,
     )
-    def create_audit(project_id: str, payload: AuditCreate, background: BackgroundTasks):
+    def create_audit(
+        project_id: str, payload: AuditCreate, background: BackgroundTasks,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_scope(principal, "audits:write")
+        clause, params = project_filter(principal)
         with _connect(db_path) as db:
             project = db.execute(
-                "SELECT id, base_url FROM projects WHERE id = ?", (project_id,)
+                "SELECT id, base_url FROM projects WHERE id = ?" + clause,
+                (project_id, *params),
             ).fetchone()
             if project is None:
                 raise HTTPException(status_code=404, detail="Project not found.")
-            active = db.execute(
-                "SELECT COUNT(*) FROM audits WHERE status IN ('queued', 'running')"
-            ).fetchone()[0]
+            active_sql = "SELECT COUNT(*) FROM audits a JOIN projects p ON p.id = a.project_id WHERE a.status IN ('queued', 'running')"
+            if not principal.operator:
+                active_sql += " AND p.organization_id = ?"
+                active_params = (principal.organization_id,)
+            else:
+                active_params = ()
+            active = db.execute(active_sql, active_params).fetchone()[0]
             if active >= 3:
                 raise HTTPException(status_code=429, detail="Audit queue is full; retry after a job finishes.")
             audit_id = str(uuid.uuid4())
@@ -244,22 +300,24 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 (audit_id, project_id, created_at),
             )
         options = AuditOptions(
-            max_pages=payload.max_pages,
-            max_depth=payload.max_depth,
-            timeout=payload.timeout,
+            max_pages=payload.max_pages, max_depth=payload.max_depth, timeout=payload.timeout,
         )
         background.add_task(_run_audit_job, db_path, audit_id, project["base_url"], options)
-        return AuditRead(
-            id=audit_id, project_id=project_id, status="queued", created_at=created_at,
-        )
+        return AuditRead(id=audit_id, project_id=project_id, status="queued", created_at=created_at)
 
     @app.get("/v1/audits/{audit_id}", response_model=AuditRead, dependencies=auth)
-    def get_audit(audit_id: str):
+    def get_audit(audit_id: str, principal: RequestPrincipal = Depends(authenticate)):
+        require_scope(principal, "audits:read")
+        sql = (
+            "SELECT a.id, a.project_id, a.status, a.created_at, a.finished_at, a.report_json, a.error "
+            "FROM audits a JOIN projects p ON p.id = a.project_id WHERE a.id = ?"
+        )
+        params: tuple = (audit_id,)
+        if not principal.operator:
+            sql += " AND p.organization_id = ?"
+            params += (principal.organization_id,)
         with _connect(db_path) as db:
-            row = db.execute(
-                "SELECT id, project_id, status, created_at, finished_at, report_json, error "
-                "FROM audits WHERE id = ?", (audit_id,)
-            ).fetchone()
+            row = db.execute(sql, params).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="Audit not found.")
         return AuditRead(
@@ -270,7 +328,6 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         )
 
     return app
-
 
 
 def run() -> None:
