@@ -110,6 +110,14 @@ class GSCAnalyticsSync(BaseModel):
         return self
 
 
+class GSCAnalyticsCompare(GSCAnalyticsSync):
+    @model_validator(mode="after")
+    def validate_comparison_period(self):
+        if (self.end_date - self.start_date).days > 200:
+            raise ValueError("Comparison periods are limited to 200 days each.")
+        return self
+
+
 class AuditRead(BaseModel):
     id: str
     project_id: str
@@ -857,7 +865,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
 
     @app.post("/v1/integrations/google-search-console/compare", dependencies=auth)
     def compare_gsc_periods(
-        payload: GSCAnalyticsSync,
+        payload: GSCAnalyticsCompare,
         principal: RequestPrincipal = Depends(authenticate),
     ):
         """Compare a selected Search Console period with the immediately preceding equal-length period."""
@@ -998,7 +1006,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 "ctr_delta_percentage_points": (now_ctr - old_ctr) * 100,
                 "average_position_delta": now_position - old_position,
             })
-        changes.sort(key=lambda row: abs(row["impressions_delta"]), reverse=True)
+        changes.sort(key=lambda row: (-abs(row["impressions_delta"]), row[payload.dimension]))
         comparison = {
             "site_url": payload.site_url,
             "dimension": payload.dimension,
