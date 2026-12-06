@@ -197,11 +197,11 @@ def test_worker_limits_concurrency_per_tenant_without_blocking_other_workspaces(
 
     _finish_success(
         path, first["audit_id"], "worker-a1",
-        AuditReport(target="https://example.com").model_dump_json(),
+        AuditReport(target="https://example.com", pages_crawled=1).model_dump_json(),
     )
     _finish_success(
         path, second["audit_id"], "worker-b1",
-        AuditReport(target="https://example.com").model_dump_json(),
+        AuditReport(target="https://example.com", pages_crawled=1).model_dump_json(),
     )
     next_a = claim_next_job(path, worker_id="worker-a2", max_concurrent_per_tenant=1)
     assert next_a["audit_id"] == "audit-a2"
