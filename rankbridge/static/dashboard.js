@@ -301,7 +301,7 @@
     for (let attempt = 0; attempt < 180; attempt += 1) {
       const job = await request("/v1/audits/" + encodeURIComponent(id));
       if (job.status === "completed") {
-        displayReport(job.report, project.name);
+        displayReport(job.report, project.name, job.id);
         showMessage("#project-message", "Audit completed for " + project.name + ".");
         return;
       }
@@ -311,7 +311,7 @@
     showMessage("#project-message", "Audit is still running. Open history to check its status.");
   }
 
-  function displayReport(report, title) {
+  function displayReport(report, title, auditId) {
     results.hidden = false;
     $("#results-title").textContent = title + " — audit report";
     resultsContent.replaceChildren();
@@ -324,6 +324,40 @@
     resultsContent.append(summary);
     const note = node("p", "disclaimer", "This is a heuristic diagnostic score, not a search ranking or AI citation prediction.");
     resultsContent.append(note);
+    if (auditId) {
+      const aiPanel = node("section", "ai-analysis-panel");
+      aiPanel.append(node("h3", "", "AI-assisted analysis"));
+      aiPanel.append(node("p", "muted",
+        "Optional: clicking Analyze sends up to 80 audit findings to the AI provider configured by the server operator. Do not submit confidential site data unless you are authorized to share it."));
+      const aiButton = node("button", "button-secondary", "Analyze this audit with AI");
+      aiButton.type = "button";
+      const aiMessage = node("p", "message", "");
+      aiMessage.id = "ai-analysis-message";
+      const aiResult = node("div", "ai-analysis-result");
+      aiResult.id = "ai-analysis-result";
+      aiButton.addEventListener("click", async () => {
+        aiButton.disabled = true;
+        aiButton.textContent = "Analyzing…";
+        aiMessage.textContent = "";
+        aiMessage.classList.remove("error");
+        try {
+          const created = await request("/v1/audits/" + encodeURIComponent(auditId) + "/analyze-ai", {
+            method: "POST"
+          });
+          aiResult.replaceChildren(renderAIAnalysis(created.analysis));
+          aiMessage.textContent = "AI analysis completed.";
+        } catch (error) {
+          aiMessage.textContent = error.message;
+          aiMessage.classList.add("error");
+        } finally {
+          aiButton.disabled = false;
+          aiButton.textContent = "Analyze this audit with AI";
+        }
+      });
+      aiPanel.append(aiButton, aiMessage, aiResult);
+      resultsContent.append(aiPanel);
+      loadLatestAIAnalysis(auditId, aiResult);
+    }
     const list = node("div", "finding-list");
     (report.findings || []).forEach((finding) => {
       const item = node("article", "finding");
@@ -338,6 +372,47 @@
     if (!(report.findings || []).length) list.append(node("p", "empty-state", "No findings were recorded."));
     resultsContent.append(list);
     results.scrollIntoView({behavior: "smooth", block: "start"});
+  }
+
+  function renderAIAnalysis(analysis) {
+    const panel = node("section", "ai-analysis-content");
+    panel.append(
+      node("p", "ai-summary", analysis.summary || "No summary returned."),
+      node("p", "muted", "Provider model: " + (analysis.provider_model || "configured provider"))
+    );
+    (analysis.insights || []).forEach((insight) => {
+      const card = node("article", "ai-insight");
+      const heading = node("div", "ai-insight-heading");
+      heading.append(
+        node("span", "severity " + insight.priority, insight.priority),
+        node("h4", "", insight.title)
+      );
+      card.append(
+        heading,
+        node("p", "", insight.explanation),
+        node("p", "recommendation", "Recommended action: " + insight.recommended_action),
+        node("p", "muted", "Evidence: " + (insight.finding_codes || []).join(", "))
+      );
+      panel.append(card);
+    });
+    if ((analysis.limitations || []).length) {
+      const limitations = node("ul", "ai-limitations");
+      analysis.limitations.forEach((limitation) => limitations.append(node("li", "", limitation)));
+      panel.append(node("h4", "", "Limitations"), limitations);
+    }
+    return panel;
+  }
+
+  async function loadLatestAIAnalysis(auditId, target) {
+    try {
+      const saved = await request("/v1/audits/" + encodeURIComponent(auditId) + "/ai-analysis");
+      target.replaceChildren(renderAIAnalysis(saved.analysis));
+    } catch (error) {
+      if (!error.message.includes("not found")) {
+        const message = node("p", "muted", error.message);
+        target.replaceChildren(message);
+      }
+    }
   }
 
   async function loadHistory(project) {
@@ -358,7 +433,7 @@
         if (job.report) {
           const view = node("button", "button-secondary", "Open report");
           view.type = "button";
-          view.addEventListener("click", () => displayReport(job.report, project.name));
+          view.addEventListener("click", () => displayReport(job.report, project.name, job.id));
           row.append(view);
         } else if (job.error) row.append(node("span", "error", job.error));
         resultsContent.append(row);

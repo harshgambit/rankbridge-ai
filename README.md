@@ -325,3 +325,19 @@ prompts for large impressions/clicks declines, CTR deterioration, worsening
 average position, disappeared dimensions and newly visible dimensions. Decline
 signals require minimum prior volume (100 impressions or 10 clicks). They are
 not proof of cause, and they are not ranking predictions.
+
+## AI-assisted audit analysis (API and dashboard)
+
+The dashboard offers an explicit **Analyze this audit with AI** action after an
+audit completes. Clicking it sends a bounded set of existing findings (up to 80,
+with truncated detail/recommendation text) to the server-configured
+OpenAI-compatible provider. The provider key remains server-side. The result is
+stored per audit and organization and can be retrieved with
+`GET /v1/audits/{audit_id}/ai-analysis`; request a new analysis with
+`POST /v1/audits/{audit_id}/analyze-ai`.
+
+Configure `RANKBRIDGE_AI_API_KEY` and `RANKBRIDGE_AI_MODEL` on the server.
+This is optional: deterministic audits still work without an AI provider.
+Analysis is advisory, references only finding codes present in the report, and
+does not apply changes. Review the provider's data handling before sending
+confidential website information.

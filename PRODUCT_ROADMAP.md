@@ -27,13 +27,13 @@ Heuristic audit scores and observed search-performance metrics remain separate.
 Limitations: single-operator API, no tenant authorization, no durable workers,
 no domain ownership verification, no OAuth search integrations and no CMS writes.
 
-## Phase 1 — AI analysis foundation (in progress)
+## Phase 1 — AI analysis foundation (implemented foundation)
 
 - Optional OpenAI-compatible provider adapter; no provider key required for core audits.
 - Strict structured response schema and bounded evidence context.
 - Every AI insight must reference finding codes already present in the audit.
 - Clear uncertainty/limitations; no claims of ranking or AI-citation probability.
-- CLI report analysis and MCP read-only analysis tool.
+- CLI, MCP and tenant-scoped API/dashboard analysis of completed audits.
 - Provider selection via environment variables; never store API keys in reports.
 
 Acceptance: tests cover missing configuration, malformed responses, invented

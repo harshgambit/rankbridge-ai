@@ -96,3 +96,17 @@ def test_dashboard_renders_search_console_review_signals():
     assert '"Review signals"' in script
     assert "gsc-signal-severity" in script
     assert "comparison.review_signal_note" in script
+
+
+def test_dashboard_exposes_opt_in_ai_analysis_controls():
+    application = api.create_app(
+        api_key="dashboard-visibility-test-key-long-enough",
+        database_path=":memory:",
+    )
+    client = TestClient(application)
+    script = client.get("/dashboard/assets/dashboard.js").text
+    assert '"/analyze-ai"' in script
+    assert '"/ai-analysis"' in script
+    assert "Analyze this audit with AI" in script
+    assert "up to 80 audit findings" in script
+    assert "renderAIAnalysis(created.analysis)" in script
