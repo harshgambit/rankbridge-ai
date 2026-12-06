@@ -384,6 +384,76 @@ def process_next_job(
     return True
 
 
+def prune_retained_data(
+    db_path: str, *, audit_retention_days: int | None = None,
+    activity_retention_days: int | None = None, batch_size: int | None = None,
+    now: datetime | None = None,
+) -> dict[str, int]:
+    """Prune opted-in historical data in bounded batches.
+
+    Retention is disabled by default (0 days). Only terminal audits are eligible;
+    audits with WordPress drafts are retained because they anchor CMS review and
+    before/after execution history. Queued/running jobs and project records are
+    never removed by this policy.
+    """
+    audit_days = (
+        int(os.getenv("RANKBRIDGE_AUDIT_RETENTION_DAYS", "0"))
+        if audit_retention_days is None else int(audit_retention_days)
+    )
+    activity_days = (
+        int(os.getenv("RANKBRIDGE_ACTIVITY_RETENTION_DAYS", "0"))
+        if activity_retention_days is None else int(activity_retention_days)
+    )
+    limit = (
+        int(os.getenv("RANKBRIDGE_RETENTION_BATCH_SIZE", "500"))
+        if batch_size is None else int(batch_size)
+    )
+    limit = max(1, min(limit, 5000))
+    current = now or datetime.now(timezone.utc)
+    deleted = {"audits_deleted": 0, "activity_events_deleted": 0}
+    db = _connect(db_path)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        if audit_days > 0:
+            cutoff = (current - timedelta(days=audit_days)).isoformat()
+            cursor = db.execute(
+                """DELETE FROM audits
+                   WHERE id IN (
+                     SELECT a.id FROM audits a
+                     WHERE a.status IN ('completed', 'failed')
+                       AND a.finished_at IS NOT NULL
+                       AND a.finished_at < ?
+                       AND NOT EXISTS (
+                         SELECT 1 FROM wordpress_drafts d WHERE d.audit_id = a.id
+                       )
+                     ORDER BY a.finished_at ASC
+                     LIMIT ?
+                   )""",
+                (cutoff, limit),
+            )
+            deleted["audits_deleted"] = max(0, cursor.rowcount)
+        if activity_days > 0:
+            cutoff = (current - timedelta(days=activity_days)).isoformat()
+            cursor = db.execute(
+                """DELETE FROM tenant_audit_events
+                   WHERE id IN (
+                     SELECT id FROM tenant_audit_events
+                     WHERE created_at < ?
+                     ORDER BY created_at ASC
+                     LIMIT ?
+                   )""",
+                (cutoff, limit),
+            )
+            deleted["activity_events_deleted"] = max(0, cursor.rowcount)
+        db.commit()
+        return deleted
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
 def run_worker() -> None:
     """Run the persistent worker loop until the process is stopped."""
     db_path = os.getenv("RANKBRIDGE_DATABASE_PATH", "rankbridge.sqlite3")
@@ -392,8 +462,19 @@ def run_worker() -> None:
     lease_seconds = max(30, int(os.getenv("RANKBRIDGE_WORKER_LEASE_SECONDS", "300")))
     max_concurrent = max(1, int(os.getenv("RANKBRIDGE_TENANT_MAX_CONCURRENT_AUDITS", "1")))
     print("RankBridge audit worker started.")
+    last_retention_run = 0.0
     while True:
         try:
+            now_monotonic = time.monotonic()
+            if now_monotonic - last_retention_run >= 24 * 60 * 60:
+                pruned = prune_retained_data(db_path)
+                if any(pruned.values()):
+                    print(
+                        "RankBridge retention pruned "
+                        f"{pruned['audits_deleted']} audits and "
+                        f"{pruned['activity_events_deleted']} activity events."
+                    )
+                last_retention_run = now_monotonic
             worked = process_next_job(
                 db_path, worker_id=worker_id, lease_seconds=lease_seconds,
                 max_concurrent_per_tenant=max_concurrent,

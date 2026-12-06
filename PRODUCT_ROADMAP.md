@@ -90,7 +90,8 @@ remain required before public SaaS exposure.
 - [ ] Redis-backed or managed queue for multi-host deployments, idempotency keys and distributed locking.
 - [x] Tenant-scoped job cancellation for queued and running audits, including dashboard control and activity logging.
 - [x] Durable latest-state audit progress snapshots, tenant-scoped polling API and dashboard updates; last known counters survive expired-lease recovery.
-- [ ] Live progress event streaming and retention policies.
+- [x] Configurable audit and tenant activity retention with bounded daily pruning; active jobs and audits tied to WordPress review history are protected.
+- [ ] Live progress event streaming.
 - Network-level egress restrictions to mitigate SSRF/DNS rebinding; no redirects,
   private/reserved IPs or cloud metadata access.
 - Observability, alerting, backups and disaster recovery.
