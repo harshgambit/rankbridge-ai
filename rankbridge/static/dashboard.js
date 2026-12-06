@@ -220,7 +220,7 @@
         });
         actions.append(rollbackButton);
       }
-      if (draft.execution_status === "needs_reconciliation") {
+      if (["applying", "rolling_back", "needs_reconciliation"].includes(draft.execution_status)) {
         card.append(node("p", "visibility-warning",
           "The WordPress operation could not be verified. Inspect the post manually before taking further action."));
       }
