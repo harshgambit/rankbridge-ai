@@ -11,7 +11,7 @@ import os
 import sqlite3
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, status
@@ -107,6 +107,14 @@ class GSCAnalyticsSync(BaseModel):
             raise ValueError("Date range cannot exceed 400 days.")
         if self.end_date > datetime.now(timezone.utc).date():
             raise ValueError("end_date cannot be in the future.")
+        return self
+
+
+class GSCAnalyticsCompare(GSCAnalyticsSync):
+    @model_validator(mode="after")
+    def validate_comparison_period(self):
+        if (self.end_date - self.start_date).days > 200:
+            raise ValueError("Comparison periods are limited to 200 days each.")
         return self
 
 
@@ -854,6 +862,178 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             )
         return {"id": sync_id, "organization_id": principal.organization_id,
                 "created_at": created_at, "report": report}
+
+    @app.post("/v1/integrations/google-search-console/compare", dependencies=auth)
+    def compare_gsc_periods(
+        payload: GSCAnalyticsCompare,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        """Compare a selected Search Console period with the immediately preceding equal-length period."""
+        require_browser_principal(principal)
+        require_scope(principal, "audits:read")
+        settings = gsc_settings()
+        from .google_search_console import (
+            GOOGLE_ANALYTICS_ENDPOINT, GOOGLE_SITES_ENDPOINT, get_gsc_refresh_token,
+        )
+        with _connect(db_path) as db:
+            refresh_token = get_gsc_refresh_token(
+                db, organization_id=principal.organization_id,
+                encryption_key=settings["encryption_key"],
+            )
+        if refresh_token is None:
+            raise HTTPException(status_code=404, detail="Google Search Console is not connected.")
+        period_days = (payload.end_date - payload.start_date).days + 1
+        previous_end = payload.start_date - timedelta(days=1)
+        previous_start = previous_end - timedelta(days=period_days - 1)
+        import httpx
+        from urllib.parse import quote
+        try:
+            refreshed = httpx.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "grant_type": "refresh_token",
+                    "refresh_token": refresh_token,
+                    "client_id": settings["client_id"],
+                    "client_secret": settings["client_secret"],
+                },
+                headers={"Accept": "application/json"},
+                timeout=10.0,
+                follow_redirects=False,
+            )
+            refreshed.raise_for_status()
+            access_token = refreshed.json().get("access_token")
+            if not isinstance(access_token, str) or not access_token:
+                raise ValueError("Google refresh response did not contain an access token.")
+            headers = {"Authorization": "Bearer " + access_token, "Accept": "application/json"}
+            sites_response = httpx.get(
+                GOOGLE_SITES_ENDPOINT, headers=headers, timeout=10.0, follow_redirects=False,
+            )
+            sites_response.raise_for_status()
+            sites = sites_response.json().get("siteEntry", [])
+            property_entry = next(
+                (item for item in sites if isinstance(item, dict)
+                 and item.get("siteUrl") == payload.site_url),
+                None,
+            )
+            if property_entry is None or property_entry.get("permissionLevel") != "siteOwner":
+                raise HTTPException(status_code=403, detail="Period comparison requires owner-level access to this property.")
+            query_url = GOOGLE_ANALYTICS_ENDPOINT + "/" + quote(payload.site_url, safe="") + "/searchAnalytics/query"
+
+            def query_period(start: date, end: date):
+                response = httpx.post(
+                    query_url, headers=headers,
+                    json={
+                        "startDate": start.isoformat(),
+                        "endDate": end.isoformat(),
+                        "dimensions": [payload.dimension],
+                        "rowLimit": payload.row_limit,
+                        "dataState": "final",
+                    },
+                    timeout=20.0, follow_redirects=False,
+                )
+                response.raise_for_status()
+                return response.json().get("rows", [])
+
+            current_raw = query_period(payload.start_date, payload.end_date)
+            previous_raw = query_period(previous_start, previous_end)
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=502, detail="Google Search Analytics comparison request failed.")
+
+        def aggregate_period(raw_rows):
+            groups: dict[str, list[float]] = {}
+            for item in raw_rows:
+                keys = item.get("keys", []) if isinstance(item, dict) else []
+                if len(keys) != 1:
+                    continue
+                try:
+                    values = [
+                        float(item.get("clicks", 0)),
+                        float(item.get("impressions", 0)),
+                        float(item.get("position", 0)),
+                    ]
+                except (TypeError, ValueError):
+                    continue
+                if not all(math.isfinite(value) and value >= 0 for value in values):
+                    continue
+                key = str(keys[0])
+                bucket = groups.setdefault(key, [0.0, 0.0, 0.0])
+                bucket[0] += values[0]
+                bucket[1] += values[1]
+                bucket[2] += values[2] * values[1]
+            rows = []
+            for key, (row_clicks, row_impressions, position_sum) in groups.items():
+                rows.append({
+                    payload.dimension: key,
+                    "clicks": row_clicks,
+                    "impressions": row_impressions,
+                    "ctr": row_clicks / row_impressions if row_impressions else 0.0,
+                    "average_position": position_sum / row_impressions if row_impressions else 0.0,
+                })
+            rows.sort(key=lambda row: (row["impressions"], row["clicks"]), reverse=True)
+            total_clicks = sum(row["clicks"] for row in rows)
+            total_impressions = sum(row["impressions"] for row in rows)
+            weighted_position = sum(row["average_position"] * row["impressions"] for row in rows)
+            return {
+                "clicks": total_clicks,
+                "impressions": total_impressions,
+                "ctr": total_clicks / total_impressions if total_impressions else 0.0,
+                "average_position": weighted_position / total_impressions if total_impressions else 0.0,
+                "rows_returned": len(rows),
+                "possibly_truncated": len(raw_rows) >= payload.row_limit,
+                "rows": rows,
+            }
+
+        current = aggregate_period(current_raw)
+        previous = aggregate_period(previous_raw)
+        current_by_key = {row[payload.dimension]: row for row in current["rows"]}
+        previous_by_key = {row[payload.dimension]: row for row in previous["rows"]}
+        changes = []
+        for key in set(current_by_key) | set(previous_by_key):
+            now_row = current_by_key.get(key, {})
+            old_row = previous_by_key.get(key, {})
+            now_clicks, old_clicks = now_row.get("clicks", 0.0), old_row.get("clicks", 0.0)
+            now_impressions, old_impressions = now_row.get("impressions", 0.0), old_row.get("impressions", 0.0)
+            now_ctr, old_ctr = now_row.get("ctr", 0.0), old_row.get("ctr", 0.0)
+            now_position, old_position = now_row.get("average_position", 0.0), old_row.get("average_position", 0.0)
+            changes.append({
+                payload.dimension: key,
+                "clicks_delta": now_clicks - old_clicks,
+                "clicks_change_percent": ((now_clicks - old_clicks) / old_clicks * 100) if old_clicks else None,
+                "impressions_delta": now_impressions - old_impressions,
+                "impressions_change_percent": ((now_impressions - old_impressions) / old_impressions * 100) if old_impressions else None,
+                "ctr_delta_percentage_points": (now_ctr - old_ctr) * 100,
+                "average_position_delta": now_position - old_position,
+            })
+        changes.sort(key=lambda row: (-abs(row["impressions_delta"]), row[payload.dimension]))
+        comparison = {
+            "site_url": payload.site_url,
+            "dimension": payload.dimension,
+            "current_period": {
+                "start_date": payload.start_date.isoformat(),
+                "end_date": payload.end_date.isoformat(),
+                **current,
+            },
+            "previous_period": {
+                "start_date": previous_start.isoformat(),
+                "end_date": previous_end.isoformat(),
+                **previous,
+            },
+            "changes": changes[:50],
+            "change_rows_returned": len(changes[:50]),
+            "change_rows_total": len(changes),
+            "position_note": "A negative average_position_delta means the average position improved; lower positions are better.",
+        }
+        with _connect(db_path) as db:
+            record_tenant_event(
+                db, principal, action="integration.google_search_console.compared",
+                resource_type="gsc_comparison", resource_id=str(uuid.uuid4()),
+                metadata={"site_url": payload.site_url, "dimension": payload.dimension,
+                          "start_date": payload.start_date.isoformat(),
+                          "end_date": payload.end_date.isoformat()},
+            )
+        return comparison
 
     @app.get("/v1/integrations/google-search-console/syncs", dependencies=auth)
     def list_gsc_syncs(

@@ -179,3 +179,76 @@ def test_gsc_sync_history_is_organization_scoped(tmp_path, monkeypatch):
     assert client.get(
         "/v1/integrations/google-search-console/syncs", cookies=cookies_b
     ).json() == []
+
+
+def test_gsc_period_comparison_returns_metric_deltas_and_previous_dates(tmp_path, monkeypatch):
+    client = configured_client(tmp_path, monkeypatch)
+    _, session, cookies = create_connected_session(client, subject="compare-user")
+    analytics_calls = []
+
+    def fake_post(url, **kwargs):
+        if url == "https://oauth2.googleapis.com/token":
+            return SimpleNamespace(
+                raise_for_status=lambda: None,
+                json=lambda: {"access_token": "compare-access-token"},
+            )
+        analytics_calls.append(kwargs["json"])
+        if kwargs["json"]["startDate"] == "2026-11-01":
+            rows = [
+                {"keys": ["rankbridge"], "clicks": 15, "impressions": 150, "position": 3.0},
+            ]
+        else:
+            rows = [
+                {"keys": ["rankbridge"], "clicks": 10, "impressions": 100, "position": 4.0},
+            ]
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"rows": rows})
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(
+        httpx, "get",
+        lambda url, **kwargs: SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"siteEntry": [
+                {"siteUrl": "https://example.com/", "permissionLevel": "siteOwner"}
+            ]},
+        ),
+    )
+    response = client.post(
+        "/v1/integrations/google-search-console/compare",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={
+            "site_url": "https://example.com/",
+            "start_date": "2026-11-01",
+            "end_date": "2026-11-30",
+            "dimension": "query",
+            "row_limit": 100,
+        },
+    )
+    assert response.status_code == 200
+    comparison = response.json()
+    assert comparison["previous_period"]["start_date"] == "2026-10-02"
+    assert comparison["previous_period"]["end_date"] == "2026-10-31"
+    assert comparison["current_period"]["clicks"] == 15
+    assert comparison["previous_period"]["clicks"] == 10
+    assert comparison["changes"][0]["clicks_delta"] == 5
+    assert comparison["changes"][0]["impressions_delta"] == 50
+    assert comparison["changes"][0]["average_position_delta"] == -1
+    assert len(analytics_calls) == 2
+
+
+def test_gsc_comparison_limits_period_length(tmp_path, monkeypatch):
+    client = configured_client(tmp_path, monkeypatch)
+    _, session, cookies = create_connected_session(client, subject="long-compare")
+    response = client.post(
+        "/v1/integrations/google-search-console/compare",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={
+            "site_url": "https://example.com/",
+            "start_date": "2026-01-01",
+            "end_date": "2026-08-01",
+            "dimension": "query",
+        },
+    )
+    assert response.status_code == 422
