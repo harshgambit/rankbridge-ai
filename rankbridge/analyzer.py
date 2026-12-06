@@ -53,14 +53,17 @@ def analyze_page(url, status, html, response_headers=None):
             "No canonical link with an href was detected.", "Confirm the preferred URL before adding a canonical.")
     else:
         canonical_href = canonical["href"].strip()
-        parsed_canonical = urlparse(canonical_href)
+        resolved_canonical = urljoin(url, canonical_href)
+        parsed_canonical = urlparse(resolved_canonical)
         if parsed_canonical.scheme not in {"http", "https"} or not parsed_canonical.netloc:
-            add("CANONICAL_INVALID", "technical", "high", "Canonical URL is not absolute",
-                f"Detected canonical value: {canonical_href}", "Set a valid absolute HTTP(S) canonical URL after confirming the preferred URL.")
-        elif parsed_canonical.netloc.lower() != host.lower():
-            add("CANONICAL_CROSS_HOST", "technical", "high", "Canonical points to another host",
-                f"Canonical host is {parsed_canonical.netloc}; page host is {host}.",
-                "Verify cross-domain canonical intent and ownership before changing it.")
+            add("CANONICAL_INVALID", "technical", "high", "Canonical URL is invalid",
+                f"Detected canonical value: {canonical_href}", "Set a valid HTTP(S) canonical URL after confirming the preferred URL.")
+        else:
+            page.canonical_url = resolved_canonical
+            if parsed_canonical.netloc.lower() != host.lower():
+                add("CANONICAL_CROSS_HOST", "technical", "high", "Canonical points to another host",
+                    f"Canonical host is {parsed_canonical.netloc}; page host is {host}.",
+                    "Verify cross-domain canonical intent and ownership before changing it.")
 
     if not soup.find("h1"):
         add("H1_MISSING", "content", "medium", "No H1 heading", "No H1 element found.", "Add a clear primary heading.")
