@@ -241,7 +241,53 @@ to select a CSV file (up to 1 MB) and review saved snapshots. The API endpoints 
 
 Imports are stored with their organization ID and are isolated between tenants.
 The API validates and aggregates observed clicks, impressions, CTR and
-impression-weighted average position. This is a manual CSV workflow only;
-Google OAuth, automatic refresh and encrypted provider-token storage are not
-implemented yet. Imported Search Console metrics remain separate from
-RankBridge's heuristic audit score.
+impression-weighted average position. Manual CSV import is available alongside an optional Google OAuth connection.
+The connection uses the Search Console read-only scope, PKCE and encrypted
+refresh-token storage. The current OAuth milestone lists accessible properties;
+automatic query/page/date synchronization is the next integration step. Imported
+Search Console metrics remain separate from RankBridge's heuristic audit score.
+
+
+## Google Search Console connection (optional, self-hosted)
+
+Install the authentication extra:
+
+```powershell
+python -m pip install -e ".[auth]"
+```
+
+Create an OAuth 2.0 Web application in Google Cloud, enable the Search Console
+API, and register the exact HTTPS callback URI:
+
+`https://YOUR-HOST/integrations/google-search-console/callback`
+
+Configure the following server-side environment variables:
+
+```powershell
+$env:RANKBRIDGE_GSC_CLIENT_ID = "your-google-oauth-client-id"
+$env:RANKBRIDGE_GSC_CLIENT_SECRET = "your-google-oauth-client-secret"
+$env:RANKBRIDGE_GSC_REDIRECT_URI = "https://YOUR-HOST/integrations/google-search-console/callback"
+$env:RANKBRIDGE_TOKEN_ENCRYPTION_KEY = "BASE64URL_ENCODED_32_BYTE_KEY"
+```
+
+Generate the encryption key once with Python:
+
+```powershell
+python -c "import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
+```
+
+Keep the key in a deployment secret manager and back it up securely. Losing it
+makes stored Google refresh tokens unreadable. Never commit OAuth secrets or
+the encryption key. Connect while signed in at
+`/integrations/google-search-console/connect`. The callback is bound to the
+signed-in user and organization, uses one-time state and PKCE, and stores only
+an AES-256-GCM-encrypted refresh token. The property endpoint is
+`GET /v1/integrations/google-search-console/properties`; it reports the Google
+permission level and explicitly marks owner-level properties. Disconnect with
+`DELETE /v1/integrations/google-search-console`.
+
+This integration is read-only and self-hosted. It does not modify Search
+Console settings or website content. Configure HTTPS and secure cookies before
+using it outside local development. Google OAuth consent-screen verification,
+provider quotas, automated data sync and independent security review remain
+deployment/operator responsibilities.
