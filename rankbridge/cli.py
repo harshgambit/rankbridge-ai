@@ -20,14 +20,17 @@ def audit(url: str, max_pages: int = typer.Option(30, min=1, max=500),
     """Crawl a site and export JSON and HTML reports."""
     try:
         sitemap_urls = discover_sitemap(url, timeout=timeout)
-        pages, skipped, notes = SiteCrawler(max_pages, max_depth, timeout).crawl(url, seed_urls=sitemap_urls)
+        crawler = SiteCrawler(max_pages, max_depth, timeout)
+        pages, skipped, notes = crawler.crawl(url, seed_urls=sitemap_urls)
         notes.append(f"Seeded crawl with {len(sitemap_urls)} same-host sitemap URL(s).")
-        report = build_report(url, pages, skipped, notes)
+        report = build_report(url, pages, skipped, notes, sitemap_urls, crawler.diagnostics)
         write_json(report)
         write_html(report)
     except (ValueError, OSError) as exc:
         raise typer.BadParameter(str(exc)) from exc
     console.print(f"Audit complete · score {report.score}/100 · {report.pages_crawled} pages")
+    console.print(f"Sitemap coverage · {report.sitemap_urls_crawled}/{report.sitemap_urls_discovered} discovered URLs crawled")
+    console.print(f"Robots blocked · {len(report.robots_blocked_urls)} URL(s) · redirects skipped · {len(report.redirect_responses)}")
     table = Table("Severity", "Finding", "URL")
     for f in report.findings[:25]:
         table.add_row(f.severity, f.title, f.url)
