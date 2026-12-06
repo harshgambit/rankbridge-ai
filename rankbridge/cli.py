@@ -1,0 +1,51 @@
+import json
+from pathlib import Path
+import typer
+from rich.console import Console
+from rich.table import Table
+from . import __version__
+from .crawler import SiteCrawler
+from .analyzer import build_report
+from .report import write_html, write_json
+app = typer.Typer(help="Audit a website for technical SEO and answer-readiness signals.")
+console = Console()
+
+@app.command()
+def audit(url: str, max_pages: int = typer.Option(30, min=1, max=500),
+          max_depth: int = typer.Option(2, min=0, max=10), timeout: float = typer.Option(10.0, min=1, max=60)):
+    """Crawl a site and export JSON and HTML reports."""
+    try:
+        pages, skipped, notes = SiteCrawler(max_pages, max_depth, timeout).crawl(url)
+        report = build_report(url, pages, skipped, notes)
+        write_json(report)
+        write_html(report)
+    except (ValueError, OSError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    console.print(f"Audit complete · score {report.score}/100 · {report.pages_crawled} pages")
+    table = Table("Severity", "Finding", "URL")
+    for f in report.findings[:25]:
+        table.add_row(f.severity, f.title, f.url)
+    console.print(table)
+    console.print("Saved rankbridge-report.json and rankbridge-report.html")
+
+@app.command()
+def report(format: str = typer.Option("html", help="html or json")):
+    """Re-export the saved JSON audit report."""
+    path = Path("rankbridge-report.json")
+    if not path.exists():
+        raise typer.BadParameter("Run audit first; no JSON report found.")
+    from .models import AuditReport
+    data = AuditReport.model_validate_json(path.read_text(encoding="utf-8"))
+    if format == "html":
+        console.print(f"Wrote {write_html(data)}")
+    elif format == "json":
+        console.print(f"Wrote {write_json(data)}")
+    else:
+        raise typer.BadParameter("format must be html or json")
+
+@app.command()
+def version():
+    console.print(f"RankBridge AI {__version__}")
+
+if __name__ == "__main__":
+    app()
