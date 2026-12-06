@@ -74,6 +74,9 @@ def test_gsc_oauth_connect_properties_and_disconnect(client, monkeypatch):
     assert login.cookies["rb_gsc_state"] == state
 
     def fake_post(url, **kwargs):
+        if url == "https://oauth2.googleapis.com/revoke":
+            assert kwargs["data"]["token"] == "long-lived-refresh"
+            return SimpleNamespace(raise_for_status=lambda: None)
         assert url == "https://oauth2.googleapis.com/token"
         if kwargs["data"]["grant_type"] == "authorization_code":
             assert kwargs["data"]["code_verifier"]
@@ -132,7 +135,10 @@ def test_gsc_oauth_connect_properties_and_disconnect(client, monkeypatch):
         headers={"X-CSRF-Token": session.csrf_token},
     )
     assert disconnected.status_code == 200
-    assert disconnected.json() == {"disconnected": True}
+    assert disconnected.json() == {
+        "disconnected": True,
+        "provider_revocation": "confirmed",
+    }
 
 
 def test_gsc_callback_rejects_state_cookie_mismatch(client, monkeypatch):
@@ -161,3 +167,37 @@ def test_gsc_integration_is_disabled_without_configuration(client, monkeypatch):
     _, _, cookies = create_browser_identity(client, subject="not-configured")
     response = client.get("/integrations/google-search-console/connect", cookies=cookies)
     assert response.status_code == 503
+
+
+def test_gsc_disconnect_removes_local_token_even_if_google_revocation_fails(client, monkeypatch):
+    import httpx
+    configure_google(monkeypatch)
+    organization_id, session, cookies = create_browser_identity(client, subject="revoke-offline")
+    from rankbridge.google_search_console import save_gsc_connection
+    with api._connect(client.app.state.database_path) as db:
+        save_gsc_connection(
+            db, organization_id=organization_id, user_id=session.user_id,
+            refresh_token="offline-refresh-token",
+            encryption_key=ENCRYPTION_KEY,
+        )
+
+    def failed_revoke(url, **kwargs):
+        assert url == "https://oauth2.googleapis.com/revoke"
+        raise httpx.ConnectError("Google unavailable")
+
+    monkeypatch.setattr(httpx, "post", failed_revoke)
+    response = client.delete(
+        "/v1/integrations/google-search-console",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "disconnected": True,
+        "provider_revocation": "not_confirmed",
+    }
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            "SELECT 1 FROM gsc_connections WHERE organization_id = ?",
+            (organization_id,),
+        ).fetchone() is None
