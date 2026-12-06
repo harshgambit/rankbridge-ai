@@ -92,6 +92,84 @@
     }
   }
 
+  function defaultGscDates() {
+    const end = new Date();
+    end.setUTCDate(end.getUTCDate() - 3);
+    const start = new Date(end);
+    start.setUTCDate(start.getUTCDate() - 27);
+    const iso = (value) => value.toISOString().slice(0, 10);
+    $("#gsc-start-date").value = iso(start);
+    $("#gsc-end-date").value = iso(end);
+  }
+
+  async function loadGscIntegration() {
+    if (!csrfToken) return;
+    try {
+      const result = await request("/v1/integrations/google-search-console/properties");
+      const select = $("#gsc-property");
+      select.replaceChildren();
+      const ownerProperties = (result.properties || []).filter((item) => item.is_owner);
+      (result.properties || []).forEach((property) => {
+        const option = node("option", "", property.site_url + " · " + property.permission_level);
+        option.value = property.site_url;
+        option.disabled = !property.is_owner;
+        select.append(option);
+      });
+      $("#gsc-connect-button").textContent = "Reconnect Google account";
+      $("#gsc-connected").hidden = false;
+      $("#gsc-connect-message").textContent = ownerProperties.length
+        ? ownerProperties.length + " owner-level property/properties available."
+        : "Google is connected, but no owner-level properties are available for syncing.";
+      $("#gsc-sync-button").disabled = ownerProperties.length === 0;
+      await loadGscSyncHistory();
+    } catch (error) {
+      $("#gsc-connected").hidden = true;
+      $("#gsc-connect-button").textContent = "Connect Google Search Console";
+      if (error.message.includes("not connected")) {
+        showMessage("#gsc-connect-message", "Google Search Console is not connected yet.");
+      } else {
+        showMessage("#gsc-connect-message", error.message, true);
+      }
+    }
+  }
+
+  async function loadGscSyncHistory() {
+    const root = $("#gsc-sync-history");
+    try {
+      const syncs = await request("/v1/integrations/google-search-console/syncs?limit=10");
+      root.replaceChildren();
+      if (!syncs.length) {
+        root.append(node("p", "empty-state", "No live Search Console syncs yet."));
+        return;
+      }
+      syncs.forEach((sync) => {
+        const card = node("article", "visibility-card");
+        const report = sync.report || {};
+        const heading = node("div", "visibility-card-heading");
+        heading.append(
+          node("strong", "", sync.site_url),
+          node("span", "muted", new Date(sync.created_at).toLocaleString())
+        );
+        const metrics = node("div", "visibility-metrics");
+        metrics.append(
+          node("div", "", Number(report.clicks || 0).toLocaleString() + " clicks"),
+          node("div", "", Number(report.impressions || 0).toLocaleString() + " impressions"),
+          node("div", "", (Number(report.ctr || 0) * 100).toFixed(2) + "% CTR"),
+          node("div", "", Number(report.average_position || 0).toFixed(2) + " avg. position")
+        );
+        card.append(heading, metrics,
+          node("p", "muted", sync.dimension + " · " + sync.start_date + " to " + sync.end_date +
+            " · " + String(report.rows_returned || 0) + " rows"));
+        if (report.possibly_truncated) {
+          card.append(node("p", "visibility-warning", "Result reached the requested row limit; consider a narrower date range."));
+        }
+        root.append(card);
+      });
+    } catch (error) {
+      showMessage("#gsc-message", error.message, true);
+    }
+  }
+
   async function loadProjects() {
     const projects = await request("/v1/projects");
     projectsRoot.replaceChildren();
@@ -232,6 +310,13 @@
       workspace.hidden = false;
       await loadProjects();
       await loadVisibilityImports();
+      defaultGscDates();
+      await loadGscIntegration();
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("gsc") === "connected") {
+        showMessage("#gsc-connect-message", "Google Search Console connected successfully.");
+        window.history.replaceState({}, "", "/dashboard");
+      }
     } catch (_) {
       // No browser session: retain the API-key connection option.
     }
@@ -250,6 +335,48 @@
     } catch (error) {
       apiKey = "";
       showMessage("#connect-message", error.message, true);
+    }
+  });
+
+  $("#gsc-connect-button").addEventListener("click", () => {
+    window.location.assign("/integrations/google-search-console/connect");
+  });
+
+  $("#gsc-disconnect-button").addEventListener("click", async () => {
+    try {
+      await request("/v1/integrations/google-search-console", {method: "DELETE"});
+      $("#gsc-connected").hidden = true;
+      $("#gsc-connect-button").textContent = "Connect Google Search Console";
+      showMessage("#gsc-connect-message", "Google Search Console disconnected.");
+    } catch (error) {
+      showMessage("#gsc-message", error.message, true);
+    }
+  });
+
+  $("#gsc-sync-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = $("#gsc-sync-button");
+    button.disabled = true;
+    try {
+      const result = await request("/v1/integrations/google-search-console/sync", {
+        method: "POST",
+        body: JSON.stringify({
+          site_url: $("#gsc-property").value,
+          start_date: $("#gsc-start-date").value,
+          end_date: $("#gsc-end-date").value,
+          dimension: $("#gsc-dimension").value,
+          row_limit: 1000
+        })
+      });
+      const report = result.report || {};
+      showMessage("#gsc-message", "Synced " + report.rows_returned +
+        " rows: " + report.clicks + " clicks and " + report.impressions + " impressions.");
+      await loadGscSyncHistory();
+    } catch (error) {
+      showMessage("#gsc-message", error.message, true);
+    } finally {
+      button.disabled = $("#gsc-property").selectedOptions.length === 0 ||
+        $("#gsc-property").selectedOptions[0].disabled;
     }
   });
 
