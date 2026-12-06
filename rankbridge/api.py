@@ -1959,13 +1959,40 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             "execution_status": "not_implemented",
         }
 
+    def _verify_wordpress_write_capabilities(connection):
+        import httpx
+        validate_public_url(connection.site_url)
+        response = httpx.get(
+            connection.site_url + "/wp-json/wp/v2/users/me",
+            params={"context": "edit"},
+            auth=(connection.username, connection.application_password),
+            headers={"Accept": "application/json", "User-Agent": "RankBridgeAI/0.2"},
+            timeout=10.0,
+            follow_redirects=False,
+        )
+        response.raise_for_status()
+        capabilities = response.json().get("capabilities", {})
+        required = ("edit_posts", "edit_published_posts")
+        forbidden = (
+            "publish_posts", "edit_others_posts", "delete_posts",
+            "delete_published_posts", "delete_private_posts", "delete_others_posts",
+            "edit_pages", "delete_pages", "manage_options", "upload_files",
+        )
+        if (not isinstance(capabilities, dict)
+                or not all(capabilities.get(name) is True for name in required)
+                or any(capabilities.get(name, False) for name in forbidden)):
+            raise HTTPException(
+                status_code=403,
+                detail="Current WordPress capabilities no longer satisfy the restricted write policy.",
+            )
+
     def _read_wordpress_post_for_write(connection, post_id: int):
         import httpx
         from bs4 import BeautifulSoup
         validate_public_url(connection.site_url)
         response = httpx.get(
             connection.site_url + "/wp-json/wp/v2/posts/" + str(post_id),
-            params={"context": "edit", "_fields": "id,link,status,title,excerpt"},
+            params={"context": "edit", "_fields": "id,link,status,author,title,excerpt"},
             auth=(connection.username, connection.application_password),
             headers={"Accept": "application/json", "User-Agent": "RankBridgeAI/0.2"},
             timeout=10.0,
@@ -2031,9 +2058,12 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         if execution is not None:
             raise HTTPException(status_code=409, detail="This draft already has an execution record; create a new draft for another attempt.")
         try:
+            _verify_wordpress_write_capabilities(connection)
             post, current_title, current_excerpt = _read_wordpress_post_for_write(
                 connection, draft["post_id"],
             )
+            if post.get("author") != connection.wp_user_id:
+                raise HTTPException(status_code=403, detail="Restricted write mode can edit only posts owned by the connected WordPress user.")
             if post.get("status") != "publish" or post.get("link") != draft["post_link"]:
                 raise HTTPException(status_code=409, detail="WordPress post status or URL changed since the draft was created.")
             if current_title != draft["current_title"] or current_excerpt != draft["current_excerpt"]:
@@ -2128,9 +2158,12 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         if execution["site_url"] != connection.site_url:
             raise HTTPException(status_code=409, detail="Reconnect to the original WordPress site before rollback.")
         try:
+            _verify_wordpress_write_capabilities(connection)
             post, current_title, current_excerpt = _read_wordpress_post_for_write(
                 connection, execution["post_id"],
             )
+            if post.get("author") != connection.wp_user_id:
+                raise HTTPException(status_code=403, detail="Restricted write mode can roll back only posts owned by the connected WordPress user.")
             if post.get("link") != execution["post_link"]:
                 raise HTTPException(status_code=409, detail="The WordPress post URL changed; rollback is blocked.")
             if current_title != execution["after_title"] or current_excerpt != execution["after_excerpt"]:
