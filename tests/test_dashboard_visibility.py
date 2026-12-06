@@ -63,4 +63,6 @@ def test_dashboard_includes_google_search_console_connect_and_sync_controls(tmp_
     assert '"/v1/integrations/google-search-console/properties"' in script
     assert '"/v1/integrations/google-search-console/sync"' in script
     assert '"/v1/integrations/google-search-console/syncs?limit=10"' in script
+    assert '$("#gsc-panel").hidden = true' in script
+    assert 'select.value = ownerProperties[0].site_url' in script
     assert 'method: "DELETE"' in script
