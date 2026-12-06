@@ -5297,6 +5297,70 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             "rolled_back_at": rolled_back_at,
         }
 
+    @app.post(
+        "/v1/integrations/wordpress/posts/{post_id}/resolve-lock",
+        dependencies=auth,
+    )
+    def resolve_wordpress_post_lock(
+        post_id: int, payload: WordPressLockResolution,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        """Clear a blocked post lock only after explicit manual inspection."""
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        if not payload.confirm_manual_review:
+            raise HTTPException(
+                status_code=400,
+                detail="Confirm that the WordPress post was manually inspected before resolving the lock.",
+            )
+        from .wordpress import get_wordpress_connection
+        connection = None
+        with _connect(db_path) as db:
+            connection = get_wordpress_connection(
+                db, organization_id=principal.organization_id,
+                encryption_key=wordpress_encryption_key(),
+            )
+        if connection is None:
+            raise HTTPException(status_code=404, detail="WordPress is not connected.")
+        if not connection.write_enabled:
+            raise HTTPException(status_code=403, detail="WordPress write mode is not enabled.")
+        with _connect(db_path) as db:
+            lock = db.execute(
+                """SELECT status, reason FROM wordpress_post_locks
+                   WHERE organization_id = ? AND site_url = ? AND post_id = ?""",
+                (principal.organization_id, connection.site_url, post_id),
+            ).fetchone()
+            if lock is None:
+                raise HTTPException(status_code=404, detail="No RankBridge write lock exists for this post.")
+            if lock["status"] != "needs_reconciliation":
+                raise HTTPException(
+                    status_code=409,
+                    detail="The post lock is not awaiting manual reconciliation.",
+                )
+            db.execute(
+                """UPDATE wordpress_draft_executions
+                   SET status = 'needs_reconciliation'
+                   WHERE organization_id = ? AND post_id = ?
+                     AND status IN ('applying', 'rolling_back')""",
+                (principal.organization_id, post_id),
+            )
+            db.execute(
+                """DELETE FROM wordpress_post_locks
+                   WHERE organization_id = ? AND site_url = ? AND post_id = ?
+                     AND status = 'needs_reconciliation'""",
+                (principal.organization_id, connection.site_url, post_id),
+            )
+            record_tenant_event(
+                db, principal, action="integration.wordpress.post_lock.manually_resolved",
+                resource_type="wordpress_post", resource_id=str(post_id),
+                metadata={"comment": payload.comment, "previous_reason": lock["reason"]},
+            )
+        return {
+            "post_id": post_id,
+            "status": "resolved",
+            "note": "RankBridge write lock cleared after manual review. Create a fresh draft before any new update.",
+        }
+
     def oidc_settings():
         keys = {
             "issuer": "RANKBRIDGE_OIDC_ISSUER",
