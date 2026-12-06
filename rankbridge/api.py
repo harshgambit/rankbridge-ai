@@ -6,6 +6,7 @@ resource route. Optional self-hosted OIDC browser login is available when explic
 """
 import hmac
 import json
+import math
 import os
 import sqlite3
 import uuid
@@ -796,15 +797,23 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             keys = item.get("keys", []) if isinstance(item, dict) else []
             if len(keys) != 2:
                 continue
-            row_clicks = max(0.0, float(item.get("clicks", 0)))
-            row_impressions = max(0.0, float(item.get("impressions", 0)))
-            position = max(0.0, float(item.get("position", 0)))
+            try:
+                row_clicks = float(item.get("clicks", 0))
+                row_impressions = float(item.get("impressions", 0))
+                position = float(item.get("position", 0))
+                ctr = float(item.get("ctr", 0))
+            except (TypeError, ValueError):
+                continue
+            if not all(math.isfinite(value) and value >= 0 for value in (
+                row_clicks, row_impressions, position, ctr,
+            )):
+                continue
             row = {
                 "date": str(keys[0]),
                 payload.dimension: str(keys[1]),
                 "clicks": row_clicks,
                 "impressions": row_impressions,
-                "ctr": max(0.0, min(1.0, float(item.get("ctr", 0)))),
+                "ctr": min(1.0, ctr),
                 "position": position,
             }
             rows.append(row)
