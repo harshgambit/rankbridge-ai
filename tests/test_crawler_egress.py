@@ -24,5 +24,6 @@ def test_configured_proxy_is_passed_to_httpx(monkeypatch):
 @pytest.mark.parametrize("value", ["localhost:3128", "ftp://proxy.example:21", "https://"])
 def test_invalid_proxy_url_is_rejected(monkeypatch, value):
     monkeypatch.setenv("RANKBRIDGE_EGRESS_PROXY", value)
-    with pytest.raises(ValueError, match="absolute HTTP(S) proxy URL"):
+    # Match a literal substring; parentheses in HTTP(S) have regex meaning.
+    with pytest.raises(ValueError, match="absolute HTTP"):
         _egress_proxy_kwargs()
