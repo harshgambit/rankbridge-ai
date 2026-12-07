@@ -7,6 +7,8 @@ from urllib.parse import urlsplit
 
 
 _PROXY_ENV_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
+_NO_PROXY_ENV_VARS = ("NO_PROXY", "no_proxy")
+_LOOPBACK_BYPASS = {"localhost", "127.0.0.1", "::1"}
 
 
 def validate_application_egress_configuration() -> None:
@@ -45,4 +47,19 @@ def validate_application_egress_configuration() -> None:
         raise RuntimeError(
             "RANKBRIDGE_REQUIRE_EGRESS_PROXY is enabled; these environment "
             f"variables must match RANKBRIDGE_EGRESS_PROXY: {', '.join(missing)}."
+        )
+
+    unsafe_bypasses = []
+    for name in _NO_PROXY_ENV_VARS:
+        entries = {
+            entry.strip().lower()
+            for entry in os.getenv(name, "").split(",")
+            if entry.strip()
+        }
+        if entries != _LOOPBACK_BYPASS:
+            unsafe_bypasses.append(name)
+    if unsafe_bypasses:
+        raise RuntimeError(
+            "RANKBRIDGE_REQUIRE_EGRESS_PROXY is enabled; "
+            f"{', '.join(unsafe_bypasses)} must contain only localhost, 127.0.0.1 and ::1."
         )
