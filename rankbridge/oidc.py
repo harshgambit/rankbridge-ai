@@ -8,6 +8,7 @@ transaction before invoking this verifier.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from typing import Any
 
 from .egress import validate_https_endpoint
@@ -38,6 +39,13 @@ class OIDCConfig:
             raise ValueError("OIDC issuer, audience, and JWKS URI are required.")
         validate_https_endpoint(self.issuer, name="OIDC issuer")
         validate_https_endpoint(self.jwks_uri, name="OIDC JWKS URI")
+        if os.getenv("RANKBRIDGE_REQUIRE_EGRESS_PROXY", "").strip().lower() in {"1", "true", "yes"}:
+            from .crawler import validate_public_url
+            from .egress import validate_application_egress_configuration
+
+            validate_application_egress_configuration()
+            validate_public_url(self.issuer)
+            validate_public_url(self.jwks_uri)
         if self.leeway_seconds < 0 or self.leeway_seconds > 300:
             raise ValueError("OIDC clock-skew leeway must be between 0 and 300 seconds.")
 
