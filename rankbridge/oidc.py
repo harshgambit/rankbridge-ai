@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from .egress import validate_https_endpoint
+
 try:
     import jwt
     from jwt import PyJWKClient
@@ -34,6 +36,8 @@ class OIDCConfig:
     def __post_init__(self) -> None:
         if not self.issuer or not self.audience or not self.jwks_uri:
             raise ValueError("OIDC issuer, audience, and JWKS URI are required.")
+        validate_https_endpoint(self.issuer, name="OIDC issuer")
+        validate_https_endpoint(self.jwks_uri, name="OIDC JWKS URI")
         if self.leeway_seconds < 0 or self.leeway_seconds > 300:
             raise ValueError("OIDC clock-skew leeway must be between 0 and 300 seconds.")
 
