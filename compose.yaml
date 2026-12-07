@@ -11,6 +11,7 @@ services:
       RANKBRIDGE_DATABASE_PATH: /data/rankbridge.sqlite3
       RANKBRIDGE_COOKIE_SECURE: "true"
       RANKBRIDGE_EGRESS_PROXY: http://egress-proxy:3128
+      RANKBRIDGE_API_EGRESS_PROXY: http://egress-proxy:3129
       RANKBRIDGE_REQUIRE_EGRESS_PROXY: "true"
       HTTP_PROXY: http://egress-proxy:3129
       HTTPS_PROXY: http://egress-proxy:3129
@@ -96,6 +97,7 @@ services:
       RANKBRIDGE_WORKER_LEASE_SECONDS: 300
       RANKBRIDGE_TENANT_MAX_CONCURRENT_AUDITS: 1
       RANKBRIDGE_EGRESS_PROXY: http://egress-proxy:3128
+      RANKBRIDGE_API_EGRESS_PROXY: http://egress-proxy:3129
       RANKBRIDGE_REQUIRE_EGRESS_PROXY: "true"
       HTTP_PROXY: http://egress-proxy:3129
       HTTPS_PROXY: http://egress-proxy:3129
