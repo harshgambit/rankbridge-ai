@@ -3,7 +3,8 @@ import pytest
 from rankbridge.egress import validate_application_egress_configuration
 
 
-PROXY = "http://egress-proxy:3128"
+CRAWLER_PROXY = "http://egress-proxy:3128"
+API_PROXY = "http://egress-proxy:3129"
 LOOPBACK_BYPASS = "localhost,127.0.0.1,::1"
 
 
@@ -11,6 +12,7 @@ def clear_proxy_environment(monkeypatch):
     for name in (
         "RANKBRIDGE_REQUIRE_EGRESS_PROXY",
         "RANKBRIDGE_EGRESS_PROXY",
+        "RANKBRIDGE_API_EGRESS_PROXY",
         "HTTP_PROXY",
         "HTTPS_PROXY",
         "http_proxy",
@@ -23,9 +25,10 @@ def clear_proxy_environment(monkeypatch):
 
 def configure_valid_proxy(monkeypatch):
     monkeypatch.setenv("RANKBRIDGE_REQUIRE_EGRESS_PROXY", "true")
-    monkeypatch.setenv("RANKBRIDGE_EGRESS_PROXY", PROXY)
+    monkeypatch.setenv("RANKBRIDGE_EGRESS_PROXY", CRAWLER_PROXY)
+    monkeypatch.setenv("RANKBRIDGE_API_EGRESS_PROXY", API_PROXY)
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
-        monkeypatch.setenv(name, PROXY)
+        monkeypatch.setenv(name, API_PROXY)
     monkeypatch.setenv("NO_PROXY", LOOPBACK_BYPASS)
     monkeypatch.setenv("no_proxy", LOOPBACK_BYPASS)
 
@@ -35,7 +38,7 @@ def test_proxy_configuration_is_optional_for_local_development(monkeypatch):
     validate_application_egress_configuration()
 
 
-def test_required_proxy_rejects_missing_proxy_url(monkeypatch):
+def test_required_proxy_rejects_missing_crawler_proxy_url(monkeypatch):
     clear_proxy_environment(monkeypatch)
     monkeypatch.setenv("RANKBRIDGE_REQUIRE_EGRESS_PROXY", "true")
     with pytest.raises(RuntimeError, match="RANKBRIDGE_EGRESS_PROXY"):
@@ -50,17 +53,30 @@ def test_required_proxy_rejects_missing_or_mismatched_client_setting(monkeypatch
         validate_application_egress_configuration()
 
 
-def test_required_proxy_accepts_matching_httpx_and_urllib_settings(monkeypatch):
+def test_required_proxy_accepts_separate_crawler_and_api_proxies(monkeypatch):
     configure_valid_proxy(monkeypatch)
     validate_application_egress_configuration()
 
 
-@pytest.mark.parametrize("proxy", ["localhost:3128", "ftp://proxy:21", "https://"])
-def test_required_proxy_rejects_invalid_proxy_urls(monkeypatch, proxy):
+def test_api_proxy_falls_back_to_crawler_proxy_when_not_separately_configured(monkeypatch):
     configure_valid_proxy(monkeypatch)
-    monkeypatch.setenv("RANKBRIDGE_EGRESS_PROXY", proxy)
+    monkeypatch.delenv("RANKBRIDGE_API_EGRESS_PROXY")
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
-        monkeypatch.setenv(name, proxy)
+        monkeypatch.setenv(name, CRAWLER_PROXY)
+    validate_application_egress_configuration()
+
+
+@pytest.mark.parametrize(
+    ("name", "proxy"),
+    [
+        ("RANKBRIDGE_EGRESS_PROXY", "localhost:3128"),
+        ("RANKBRIDGE_EGRESS_PROXY", "ftp://proxy:21"),
+        ("RANKBRIDGE_API_EGRESS_PROXY", "https://"),
+    ],
+)
+def test_required_proxy_rejects_invalid_proxy_urls(monkeypatch, name, proxy):
+    configure_valid_proxy(monkeypatch)
+    monkeypatch.setenv(name, proxy)
     with pytest.raises(RuntimeError, match="valid absolute HTTP"):
         validate_application_egress_configuration()
 
