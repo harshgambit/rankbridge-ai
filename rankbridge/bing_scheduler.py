@@ -120,6 +120,15 @@ def process_due_bing_schedules(
                     (row["id"], worker),
                 ).fetchone()
                 if still_owned is None:
+                    # A paused schedule keeps its lease while the network call is in flight.
+                    # Release that lease when the call returns; deleted or reconfigured rows
+                    # are left untouched because their worker_id no longer matches.
+                    db.execute(
+                        """UPDATE bing_sync_schedules
+                           SET worker_id = NULL, lease_expires_at = NULL, updated_at = ?
+                           WHERE id = ? AND worker_id = ? AND enabled = 0""",
+                        (success_at, row["id"], worker),
+                    )
                     db.commit()
                     continue
                 db.execute(
