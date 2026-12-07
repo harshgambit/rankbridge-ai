@@ -65,6 +65,7 @@ def test_tenant_rate_limit_is_shared_across_keys_in_the_organization(tmp_path, m
 
 
 def test_audit_submissions_have_a_separate_hourly_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr("rankbridge.worker.process_next_job", lambda *args, **kwargs: None)
     monkeypatch.setenv("RANKBRIDGE_OPERATOR_API_RATE_LIMIT_PER_MINUTE", "100")
     monkeypatch.setenv("RANKBRIDGE_OPERATOR_AUDIT_SUBMISSIONS_PER_HOUR", "1")
     app, _ = _application(tmp_path, monkeypatch)
