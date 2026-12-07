@@ -50,7 +50,9 @@ jobs:
             docker compose down --volumes
             exit 1
           fi
-          # Both app containers retain DNS but have no direct public route.
+          # The ingress gateway has no outbound NAT of its own.
+          docker compose exec --no-TTY api-gateway sh -c 'if nc -z -w 2 1.1.1.1 443; then echo "gateway unexpectedly has direct public egress"; exit 1; fi'
+          # Both application containers retain DNS but have no direct public route.
           docker compose exec --no-TTY rankbridge python - <<'PY'
           import socket
           import httpx
