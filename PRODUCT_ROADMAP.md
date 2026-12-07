@@ -92,7 +92,7 @@ remain required before public SaaS exposure.
 - [x] Fence expired worker leases: heartbeats cannot resurrect an expired lease, and stale workers cannot persist progress or finalize jobs.
 - [x] Per-tenant active queue limits, concurrent worker caps and rolling 30-day requested crawl-page budgets.
 - [ ] PostgreSQL shared persistence and transactional `SKIP LOCKED` audit queue with DB-time leases and monotonic fencing tokens; SQLite remains the local single-node mode.
-- [x] Inventory SQLite connection, schema, query, transaction and queue dependencies before extracting backend-aware repositories; see `docs/architecture/sqlite-persistence-inventory.md`.
+- [x] Inventory SQLite connection, schema, query, transaction and queue dependencies before extracting backend-aware repositories; see `docs/architecture/sqlite-persistence-inventory.md` and the table-owner catalog in `docs/architecture/persistence-schema-catalog.md`.
 - [x] Optional `Idempotency-Key` support for audit submissions: retries with the same tenant-scoped key and identical payload return the original audit; reusing a key with a different request returns 409.
 - [x] Tenant-scoped job cancellation for queued and running audits, including dashboard control and activity logging.
 - [x] Durable latest-state audit progress snapshots, tenant-scoped polling API and dashboard updates; last known counters survive expired-lease recovery.
