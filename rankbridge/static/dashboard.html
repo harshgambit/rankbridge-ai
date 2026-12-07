@@ -98,6 +98,21 @@
         </div>
         <p id="gsc-connect-message" class="message" role="status"></p>
       </section>
+      <section id="bing-panel" class="panel bing-panel">
+        <div class="section-heading"><div><div class="eyebrow">LIVE SEARCH DATA</div><h2>Bing Webmaster Tools</h2></div></div>
+        <p>Connect Bing with delegated read-only access to view registered sites and sync daily clicks and impressions.</p>
+        <button id="bing-connect-button" type="button">Connect Bing Webmaster</button>
+        <div id="bing-connected" hidden>
+          <div class="bing-sync-form">
+            <label for="bing-site">Verified Bing site<select id="bing-site" required></select></label>
+            <button id="bing-sync-button" type="button">Sync last 28 complete days</button>
+          </div>
+          <p id="bing-message" class="message" role="status"></p>
+          <div id="bing-sync-history" class="visibility-imports"></div>
+          <button id="bing-disconnect-button" class="button-secondary" type="button">Disconnect Bing</button>
+        </div>
+        <p id="bing-connect-message" class="message" role="status"></p>
+      </section>
       <section id="wordpress-panel" class="panel wordpress-panel">
         <div class="section-heading"><div><div class="eyebrow">CMS CONNECTION</div><h2>WordPress · Read only</h2></div></div>
         <p>Connect with a WordPress Application Password. RankBridge can read published posts and pages; it cannot edit or publish content.</p>

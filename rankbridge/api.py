@@ -307,6 +307,8 @@ def _initialize_database(db_path: str) -> None:
         initialize_tenant_schema(db)
         initialize_browser_auth_schema(db)
         initialize_gsc_schema(db)
+        from .bing_webmaster import initialize_bing_schema
+        initialize_bing_schema(db)
         initialize_wordpress_schema(db)
         db.execute("""
             CREATE TABLE IF NOT EXISTS wordpress_drafts (
@@ -2486,6 +2488,33 @@ class GSCScheduleCreate(BaseModel):
         return normalized
 
 
+class BingSyncRequest(BaseModel):
+    site_url: str = Field(min_length=1, max_length=2048)
+    start_date: date | None = None
+    end_date: date | None = None
+
+    @field_validator("site_url")
+    @classmethod
+    def normalize_site_url(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Bing Webmaster site URL is required.")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_date_range(self):
+        if (self.start_date is None) != (self.end_date is None):
+            raise ValueError("Provide both start_date and end_date, or omit both for the default period.")
+        if self.start_date is not None and self.end_date is not None:
+            if self.end_date < self.start_date:
+                raise ValueError("end_date must be on or after start_date.")
+            if (self.end_date - self.start_date).days > 400:
+                raise ValueError("Date range cannot exceed 400 days.")
+            if self.end_date > datetime.now(timezone.utc).date():
+                raise ValueError("end_date cannot be in the future.")
+        return self
+
+
 class WordPressDraftRequest(BaseModel):
     post_id: int = Field(ge=1)
     audit_id: str = Field(min_length=1, max_length=128)
@@ -2718,6 +2747,8 @@ def _initialize_database(db_path: str) -> None:
         initialize_tenant_schema(db)
         initialize_browser_auth_schema(db)
         initialize_gsc_schema(db)
+        from .bing_webmaster import initialize_bing_schema
+        initialize_bing_schema(db)
         initialize_wordpress_schema(db)
         db.execute("""
             CREATE TABLE IF NOT EXISTS wordpress_drafts (
@@ -3461,12 +3492,117 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         return values
 
+    def bing_settings():
+        values = {
+            "client_id": os.getenv("RANKBRIDGE_BING_CLIENT_ID", ""),
+            "client_secret": os.getenv("RANKBRIDGE_BING_CLIENT_SECRET", ""),
+            "redirect_uri": os.getenv("RANKBRIDGE_BING_REDIRECT_URI", ""),
+            "encryption_key": os.getenv("RANKBRIDGE_TOKEN_ENCRYPTION_KEY", ""),
+        }
+        if not all(values.values()):
+            raise HTTPException(
+                status_code=503,
+                detail="Bing Webmaster integration is not configured.",
+            )
+        if not values["redirect_uri"].startswith("https://"):
+            raise HTTPException(status_code=503, detail="Bing OAuth redirect URI must use HTTPS.")
+        try:
+            from .bing_webmaster import _encryption_key
+            _encryption_key(values["encryption_key"])
+        except ValueError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return values
+
     def require_browser_principal(principal: RequestPrincipal) -> None:
         if not principal.actor_user_id or not principal.organization_id:
             raise HTTPException(
                 status_code=403,
                 detail="This integration requires a signed-in browser user.",
             )
+
+    @app.get("/integrations/bing-webmaster/connect", include_in_schema=False)
+    def bing_connect(principal: RequestPrincipal = Depends(authenticate)):
+        require_browser_principal(principal)
+        settings = bing_settings()
+        from .bing_webmaster import create_bing_transaction
+        with _connect(db_path) as db:
+            transaction = create_bing_transaction(
+                db, client_id=settings["client_id"],
+                redirect_uri=settings["redirect_uri"],
+                organization_id=principal.organization_id,
+                user_id=principal.actor_user_id,
+            )
+        from fastapi.responses import RedirectResponse
+        response = RedirectResponse(transaction.authorization_url, status_code=302)
+        response.set_cookie(
+            "rb_bing_state", transaction.state,
+            httponly=True,
+            secure=os.getenv("RANKBRIDGE_COOKIE_SECURE", "true").lower() != "false",
+            samesite="lax", path="/integrations/bing-webmaster/callback",
+            max_age=600,
+        )
+        return response
+
+    @app.get("/integrations/bing-webmaster/callback", include_in_schema=False)
+    def bing_callback(
+        code: str | None = None,
+        state: str | None = None,
+        error: str | None = None,
+        cookie_header: str | None = Header(default=None, alias="Cookie"),
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        if error or not code or not state:
+            raise HTTPException(status_code=400, detail="Bing Webmaster authorization was not completed.")
+        from http.cookies import SimpleCookie
+        cookie = SimpleCookie()
+        try:
+            cookie.load(cookie_header or "")
+            cookie_state = cookie["rb_bing_state"].value
+        except Exception:
+            raise HTTPException(status_code=400, detail="Bing OAuth state cookie is missing.")
+        if not hmac.compare_digest(cookie_state, state):
+            raise HTTPException(status_code=400, detail="Bing OAuth state does not match this browser.")
+        settings = bing_settings()
+        from .bing_webmaster import (
+            consume_bing_transaction, exchange_bing_code,
+            get_bing_user_sites, save_bing_connection,
+        )
+        with _connect(db_path) as db:
+            consumed = consume_bing_transaction(
+                db, state=state, organization_id=principal.organization_id,
+                user_id=principal.actor_user_id,
+            )
+        if not consumed:
+            raise HTTPException(status_code=400, detail="Bing OAuth state is invalid, expired, or already used.")
+        try:
+            token_payload = exchange_bing_code(
+                code=code, client_id=settings["client_id"],
+                client_secret=settings["client_secret"],
+                redirect_uri=settings["redirect_uri"],
+            )
+            # Validate the bearer token against the read-only site listing before persisting it.
+            get_bing_user_sites(token_payload["access_token"])
+            with _connect(db_path) as db:
+                save_bing_connection(
+                    db, organization_id=principal.organization_id,
+                    user_id=principal.actor_user_id,
+                    refresh_token=token_payload["refresh_token"],
+                    encryption_key=settings["encryption_key"],
+                )
+                record_tenant_event(
+                    db, principal, action="integration.bing_webmaster.connected",
+                    resource_type="integration", resource_id="bing_webmaster",
+                )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail="Bing token exchange failed. Check OAuth configuration and try connecting again.",
+            ) from exc
+        from fastapi.responses import RedirectResponse
+        response = RedirectResponse("/dashboard?bing=connected", status_code=303)
+        response.delete_cookie("rb_bing_state", path="/integrations/bing-webmaster/callback")
+        return response
 
     @app.get("/integrations/google-search-console/connect", include_in_schema=False)
     def gsc_connect(
@@ -3569,6 +3705,151 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         response = RedirectResponse("/dashboard?gsc=connected", status_code=303)
         response.delete_cookie("rb_gsc_state", path="/integrations/google-search-console/callback")
         return response
+
+    def bing_access_token(principal: RequestPrincipal, settings: dict) -> str:
+        from .bing_webmaster import get_bing_refresh_token, refresh_bing_access_token
+        with _connect(db_path) as db:
+            refresh_token = get_bing_refresh_token(
+                db, organization_id=principal.organization_id,
+                encryption_key=settings["encryption_key"],
+            )
+        if refresh_token is None:
+            raise HTTPException(status_code=404, detail="Bing Webmaster is not connected.")
+        try:
+            return refresh_bing_access_token(
+                refresh_token=refresh_token,
+                client_id=settings["client_id"],
+                client_secret=settings["client_secret"],
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail="Bing access token refresh failed. Reconnect the integration if the authorization was revoked.",
+            ) from exc
+
+    @app.get("/v1/integrations/bing-webmaster/status", dependencies=auth)
+    def bing_status(principal: RequestPrincipal = Depends(authenticate)):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:read")
+        with _connect(db_path) as db:
+            row = db.execute(
+                "SELECT 1 FROM bing_connections WHERE organization_id = ?",
+                (principal.organization_id,),
+            ).fetchone()
+        configured = all(os.getenv(name) for name in (
+            "RANKBRIDGE_BING_CLIENT_ID", "RANKBRIDGE_BING_CLIENT_SECRET",
+            "RANKBRIDGE_BING_REDIRECT_URI", "RANKBRIDGE_TOKEN_ENCRYPTION_KEY",
+        ))
+        return {"connected": row is not None, "configured": configured}
+
+    @app.get("/v1/integrations/bing-webmaster/sites", dependencies=auth)
+    def bing_sites(principal: RequestPrincipal = Depends(authenticate)):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:read")
+        settings = bing_settings()
+        access_token = bing_access_token(principal, settings)
+        try:
+            from .bing_webmaster import get_bing_user_sites
+            return get_bing_user_sites(access_token)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail="Could not load Bing Webmaster sites.") from exc
+
+    @app.post("/v1/integrations/bing-webmaster/sync", status_code=201, dependencies=auth)
+    def sync_bing_traffic(
+        payload: BingSyncRequest,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        settings = bing_settings()
+        access_token = bing_access_token(principal, settings)
+        from .bing_webmaster import (
+            build_bing_traffic_report, get_bing_rank_traffic_stats,
+            get_bing_user_sites,
+        )
+        try:
+            sites = get_bing_user_sites(access_token)
+            if not any(site["site_url"] == payload.site_url for site in sites):
+                raise HTTPException(
+                    status_code=403,
+                    detail="The connected Bing account does not have this site in its Webmaster properties.",
+                )
+            today = datetime.now(timezone.utc).date()
+            end_date = payload.end_date or (today - timedelta(days=3))
+            start_date = payload.start_date or (end_date - timedelta(days=27))
+            stats = get_bing_rank_traffic_stats(access_token, payload.site_url)
+            report = build_bing_traffic_report(
+                site_url=payload.site_url,
+                start_date=start_date.isoformat(),
+                end_date=end_date.isoformat(),
+                stats=stats,
+            )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail="Bing Webmaster traffic data could not be retrieved.") from exc
+        sync_id = str(uuid.uuid4())
+        created_at = _now()
+        with _connect(db_path) as db:
+            db.execute(
+                """INSERT INTO bing_syncs
+                   (id, organization_id, site_url, start_date, end_date, report_json, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    sync_id, principal.organization_id, payload.site_url,
+                    start_date.isoformat(), end_date.isoformat(),
+                    json.dumps(report, separators=(",", ":")), created_at,
+                ),
+            )
+            record_tenant_event(
+                db, principal, action="integration.bing_webmaster.synced",
+                resource_type="bing_sync", resource_id=sync_id,
+                metadata={"site_url": payload.site_url, "rows_returned": report["rows_returned"]},
+            )
+        return {"id": sync_id, **report}
+
+    @app.get("/v1/integrations/bing-webmaster/history", dependencies=auth)
+    def bing_sync_history(
+        limit: int = 20, offset: int = 0,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:read")
+        if limit < 1 or limit > 100 or offset < 0:
+            raise HTTPException(status_code=422, detail="limit must be 1-100 and offset must be non-negative.")
+        with _connect(db_path) as db:
+            rows = db.execute(
+                """SELECT id, site_url, start_date, end_date, report_json, created_at
+                   FROM bing_syncs WHERE organization_id = ?
+                   ORDER BY created_at DESC LIMIT ? OFFSET ?""",
+                (principal.organization_id, limit, offset),
+            ).fetchall()
+        return [
+            {
+                "id": row["id"], "site_url": row["site_url"],
+                "start_date": row["start_date"], "end_date": row["end_date"],
+                "report": json.loads(row["report_json"]),
+                "created_at": row["created_at"],
+            }
+            for row in rows
+        ]
+
+    @app.delete("/v1/integrations/bing-webmaster", dependencies=auth)
+    def disconnect_bing_webmaster(principal: RequestPrincipal = Depends(authenticate)):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        from .bing_webmaster import disconnect_bing
+        with _connect(db_path) as db:
+            removed = disconnect_bing(db, organization_id=principal.organization_id)
+            if removed:
+                record_tenant_event(
+                    db, principal, action="integration.bing_webmaster.disconnected",
+                    resource_type="integration", resource_id="bing_webmaster",
+                )
+        return {
+            "disconnected": removed,
+            "provider_revocation": "not_supported_by_this_integration",
+        }
 
     @app.get("/v1/integrations/google-search-console/properties", dependencies=auth)
     def gsc_properties(principal: RequestPrincipal = Depends(authenticate)):
