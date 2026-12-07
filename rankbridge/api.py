@@ -36,6 +36,7 @@ from .visibility import build_visibility_report
 from .google_search_console import initialize_gsc_schema
 from .fixes import build_fix_plan
 from .wordpress import initialize_wordpress_schema
+from .storage import connect_sqlite
 
 
 ALL_SCOPES = frozenset({"projects:read", "projects:write", "audits:read", "audits:write"})
@@ -210,10 +211,7 @@ def _now() -> str:
 
 
 def _connect(db_path: str) -> sqlite3.Connection:
-    connection = sqlite3.connect(db_path, timeout=10)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    return connection
+    return connect_sqlite(db_path, timeout=10.0)
 
 
 def _initialize_database(db_path: str) -> None:
