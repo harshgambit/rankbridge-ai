@@ -122,3 +122,63 @@ def test_global_active_audit_safety_cap_is_independent(tmp_path, monkeypatch):
     )
     assert response.status_code == 429
     assert "server audit queue is full" in response.json()["detail"]
+
+
+
+def test_audit_idempotency_key_returns_original_job_without_duplicate_queue_entry(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        api, "audit_site",
+        lambda target, options: AuditReport(target=target, pages_crawled=1),
+    )
+    application = api.create_app(
+        api_key=OPERATOR_KEY,
+        database_path=str(tmp_path / "audit-idempotency.sqlite3"),
+    )
+    client = TestClient(application)
+    _, project_id, headers = tenant_project(client, "idempotency")
+    headers = {**headers, "Idempotency-Key": "audit-submit-001"}
+
+    first = client.post(
+        f"/v1/projects/{project_id}/audits", headers=headers,
+        json={"max_pages": 5, "max_depth": 2, "timeout": 10},
+    )
+    second = client.post(
+        f"/v1/projects/{project_id}/audits", headers=headers,
+        json={"max_pages": 5, "max_depth": 2, "timeout": 10},
+    )
+    assert first.status_code == second.status_code == 202
+    assert first.json()["id"] == second.json()["id"]
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute("SELECT COUNT(*) FROM audits").fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM audit_queue").fetchone()[0] == 1
+
+
+def test_audit_idempotency_key_rejects_changed_payload(tmp_path):
+    application = api.create_app(
+        api_key=OPERATOR_KEY,
+        database_path=str(tmp_path / "audit-idempotency-conflict.sqlite3"),
+    )
+    client = TestClient(application)
+    _, project_id, headers = tenant_project(client, "idempotency-conflict")
+    headers = {**headers, "Idempotency-Key": "same-request-key"}
+    url = f"/v1/projects/{project_id}/audits"
+    first = client.post(url, headers=headers, json={"max_pages": 5})
+    changed = client.post(url, headers=headers, json={"max_pages": 6})
+    assert first.status_code == 202
+    assert changed.status_code == 409
+    assert "different audit request" in changed.json()["detail"]
+
+
+def test_audit_idempotency_key_validates_header_format(tmp_path):
+    application = api.create_app(
+        api_key=OPERATOR_KEY,
+        database_path=str(tmp_path / "audit-idempotency-invalid.sqlite3"),
+    )
+    client = TestClient(application)
+    _, project_id, headers = tenant_project(client, "idempotency-invalid")
+    response = client.post(
+        f"/v1/projects/{project_id}/audits",
+        headers={**headers, "Idempotency-Key": "bad\\nkey"},
+        json={"max_pages": 1},
+    )
+    assert response.status_code == 400
