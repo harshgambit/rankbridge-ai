@@ -520,6 +520,16 @@ The comparison is a review aid, not a character-level diff. Applying a draft
 still requires the separate explicit confirmation and restricted WordPress
 write mode described above.
 
+## Idempotent audit submissions
+
+The audit creation endpoint accepts an optional `Idempotency-Key` request
+header (1–128 visible ASCII characters). Within the authenticated tenant or
+user scope, retrying the same key with the same project and crawl options
+returns the original audit instead of creating another queue entry. Reusing
+that key with a different project or payload returns HTTP 409. Keys are stored
+as SHA-256 hashes; records are removed automatically when their audit is
+deleted. Requests without the header retain the existing behavior.
+
 ## Durable audit queue and worker
 
 Audit requests are persisted to the SQLite `audit_queue` table with their
