@@ -131,3 +131,19 @@ def test_invalid_clock_skew_configuration_is_rejected():
             jwks_uri="https://issuer.example.test/jwks",
             leeway_seconds=301,
         )
+
+
+@pytest.mark.parametrize(("issuer", "jwks_uri"), [
+    ("http://issuer.example.test/", "https://issuer.example.test/jwks"),
+    ("https://user@issuer.example.test/", "https://issuer.example.test/jwks"),
+    ("https://issuer.example.test/", "https://127.0.0.1/jwks"),
+    ("https://issuer.example.test/", "https://issuer.example.test/jwks#fragment"),
+    ("https://issuer.example.test:bad/", "https://issuer.example.test/jwks"),
+])
+def test_oidc_config_rejects_malformed_or_non_public_endpoints(issuer, jwks_uri):
+    with pytest.raises(ValueError):
+        oidc.OIDCConfig(
+            issuer=issuer,
+            audience="rankbridge-web",
+            jwks_uri=jwks_uri,
+        )
