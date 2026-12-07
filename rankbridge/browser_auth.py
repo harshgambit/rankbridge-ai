@@ -99,10 +99,12 @@ def create_login_transaction(
     scope: str = "openid email profile",
 ) -> LoginTransaction:
     """Create a single-use OIDC authorization request using PKCE S256."""
-    if not authorization_endpoint.startswith("https://"):
-        raise ValueError("OIDC authorization endpoint must use HTTPS.")
-    if not client_id.strip() or not redirect_uri.startswith("https://"):
-        raise ValueError("OIDC client ID and HTTPS redirect URI are required.")
+    validate_https_endpoint(
+        authorization_endpoint, name="OIDC authorization endpoint"
+    )
+    validate_https_endpoint(redirect_uri, name="OIDC redirect URI")
+    if not client_id.strip():
+        raise ValueError("OIDC client ID is required.")
     state = secrets.token_urlsafe(_TOKEN_BYTES)
     nonce = secrets.token_urlsafe(_TOKEN_BYTES)
     verifier = secrets.token_urlsafe(48)
