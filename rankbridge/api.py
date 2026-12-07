@@ -6041,11 +6041,22 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 detail="OIDC login is not configured. Set all RANKBRIDGE_OIDC_* settings.",
             )
         from .egress import validate_https_endpoint
-        for name in ("issuer", "jwks_uri", "authorization_endpoint", "token_endpoint", "redirect_uri"):
+        endpoint_names = ("issuer", "jwks_uri", "authorization_endpoint", "token_endpoint", "redirect_uri")
+        for name in endpoint_names:
             try:
                 validate_https_endpoint(values[name], name=f"OIDC {name}")
             except ValueError as exc:
                 raise HTTPException(status_code=503, detail=str(exc)) from exc
+        if os.getenv("RANKBRIDGE_REQUIRE_EGRESS_PROXY", "").strip().lower() in {"1", "true", "yes"}:
+            from .crawler import validate_public_url
+            for name in endpoint_names:
+                try:
+                    validate_public_url(values[name])
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=503,
+                        detail=f"OIDC {name} must resolve only to public IP addresses.",
+                    ) from exc
         return values
 
     def session_cookie_settings():
