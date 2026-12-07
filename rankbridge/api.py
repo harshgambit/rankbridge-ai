@@ -307,6 +307,8 @@ def _initialize_database(db_path: str) -> None:
         initialize_tenant_schema(db)
         initialize_browser_auth_schema(db)
         initialize_gsc_schema(db)
+        from .bing_webmaster import initialize_bing_schema
+        initialize_bing_schema(db)
         initialize_wordpress_schema(db)
         db.execute("""
             CREATE TABLE IF NOT EXISTS wordpress_drafts (
@@ -2486,6 +2488,33 @@ class GSCScheduleCreate(BaseModel):
         return normalized
 
 
+class BingSyncRequest(BaseModel):
+    site_url: str = Field(min_length=1, max_length=2048)
+    start_date: date | None = None
+    end_date: date | None = None
+
+    @field_validator("site_url")
+    @classmethod
+    def normalize_site_url(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Bing Webmaster site URL is required.")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_date_range(self):
+        if (self.start_date is None) != (self.end_date is None):
+            raise ValueError("Provide both start_date and end_date, or omit both for the default period.")
+        if self.start_date is not None and self.end_date is not None:
+            if self.end_date < self.start_date:
+                raise ValueError("end_date must be on or after start_date.")
+            if (self.end_date - self.start_date).days > 400:
+                raise ValueError("Date range cannot exceed 400 days.")
+            if self.end_date > datetime.now(timezone.utc).date():
+                raise ValueError("end_date cannot be in the future.")
+        return self
+
+
 class WordPressDraftRequest(BaseModel):
     post_id: int = Field(ge=1)
     audit_id: str = Field(min_length=1, max_length=128)
@@ -3456,6 +3485,27 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             raise HTTPException(status_code=503, detail="Google OAuth redirect URI must use HTTPS.")
         try:
             from .google_search_console import _encryption_key
+            _encryption_key(values["encryption_key"])
+        except ValueError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return values
+
+    def bing_settings():
+        values = {
+            "client_id": os.getenv("RANKBRIDGE_BING_CLIENT_ID", ""),
+            "client_secret": os.getenv("RANKBRIDGE_BING_CLIENT_SECRET", ""),
+            "redirect_uri": os.getenv("RANKBRIDGE_BING_REDIRECT_URI", ""),
+            "encryption_key": os.getenv("RANKBRIDGE_TOKEN_ENCRYPTION_KEY", ""),
+        }
+        if not all(values.values()):
+            raise HTTPException(
+                status_code=503,
+                detail="Bing Webmaster integration is not configured.",
+            )
+        if not values["redirect_uri"].startswith("https://"):
+            raise HTTPException(status_code=503, detail="Bing OAuth redirect URI must use HTTPS.")
+        try:
+            from .bing_webmaster import _encryption_key
             _encryption_key(values["encryption_key"])
         except ValueError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
