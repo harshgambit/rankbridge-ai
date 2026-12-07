@@ -1,8 +1,16 @@
+google.com
 .google.com
+googleapis.com
 .googleapis.com
+bing.com
 .bing.com
+microsoftonline.com
 .microsoftonline.com
+openai.com
 .openai.com
+anthropic.com
 .anthropic.com
+openai.azure.com
 .openai.azure.com
+wordpress.com
 .wordpress.com
