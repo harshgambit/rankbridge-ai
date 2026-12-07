@@ -130,3 +130,21 @@ def test_revoked_session_cannot_authenticate_or_pass_csrf(db):
     assert not verify_session_csrf(
         db, session_id=session.session_id, csrf_token=session.csrf_token,
     )
+
+
+@pytest.mark.parametrize(("authorization_endpoint", "redirect_uri"), [
+    ("https://user@issuer.example.test/auth", "https://app.example.test/callback"),
+    ("https://issuer.example.test/auth", "https://user@app.example.test/callback"),
+    ("https://127.0.0.1/auth", "https://app.example.test/callback"),
+    ("https://issuer.example.test/auth#fragment", "https://app.example.test/callback"),
+])
+def test_login_transaction_rejects_unsafe_endpoint_authorities(
+    db, authorization_endpoint, redirect_uri
+):
+    with pytest.raises(ValueError):
+        create_login_transaction(
+            db,
+            authorization_endpoint=authorization_endpoint,
+            client_id="rankbridge",
+            redirect_uri=redirect_uri,
+        )

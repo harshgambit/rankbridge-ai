@@ -131,3 +131,40 @@ def test_invalid_clock_skew_configuration_is_rejected():
             jwks_uri="https://issuer.example.test/jwks",
             leeway_seconds=301,
         )
+
+
+@pytest.mark.parametrize(("issuer", "jwks_uri"), [
+    ("http://issuer.example.test/", "https://issuer.example.test/jwks"),
+    ("https://user@issuer.example.test/", "https://issuer.example.test/jwks"),
+    ("https://issuer.example.test/", "https://127.0.0.1/jwks"),
+    ("https://issuer.example.test/", "https://issuer.example.test/jwks#fragment"),
+    ("https://issuer.example.test:bad/", "https://issuer.example.test/jwks"),
+])
+def test_oidc_config_rejects_malformed_or_non_public_endpoints(issuer, jwks_uri):
+    with pytest.raises(ValueError):
+        oidc.OIDCConfig(
+            issuer=issuer,
+            audience="rankbridge-web",
+            jwks_uri=jwks_uri,
+        )
+
+
+def test_hosted_oidc_requires_proxy_and_public_endpoint_resolution(monkeypatch):
+    proxy = "http://egress-proxy:3128"
+    monkeypatch.setenv("RANKBRIDGE_REQUIRE_EGRESS_PROXY", "true")
+    monkeypatch.setenv("RANKBRIDGE_EGRESS_PROXY", proxy)
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        monkeypatch.setenv(name, proxy)
+    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,::1")
+    monkeypatch.setenv("no_proxy", "localhost,127.0.0.1,::1")
+
+    def reject_private_resolution(url):
+        raise ValueError("private address")
+
+    monkeypatch.setattr("rankbridge.crawler.validate_public_url", reject_private_resolution)
+    with pytest.raises(ValueError, match="private address"):
+        oidc.OIDCConfig(
+            issuer="https://issuer.example.test/",
+            audience="rankbridge-web",
+            jwks_uri="https://issuer.example.test/.well-known/jwks.json",
+        )

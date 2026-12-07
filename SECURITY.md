@@ -6,6 +6,8 @@ The crawler blocks non-public IP resolutions, disables redirects, bounds respons
 
 The Docker Compose deployment includes a Squid sidecar under `deploy/egress-proxy`. Both the API and worker are attached only to an `internal: true` network with no default route. API and worker HTTPX/urllib requests use matching `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy` and `https_proxy` settings. The worker uses these for scheduled Google Search Console and Bing Webmaster syncs; crawler requests also pass the proxy explicitly. The API and worker validate these settings at startup and fail closed when proxy enforcement is required but any client proxy variable is missing or mismatched.
 
+Configured AI endpoints and OIDC issuer/JWKS/authorization/token/redirect URLs are parsed as absolute HTTPS endpoints with valid hostnames and ports. Userinfo, fragments, loopback and non-public literal IP addresses are rejected for OIDC. The AI adapter permits plain HTTP only for exact loopback hosts during local development; when proxy enforcement is enabled it requires a correctly configured proxy and a publicly resolving HTTPS endpoint. Hosted OIDC configuration also verifies that issuer, JWKS, authorization, token and redirect hosts resolve only to public IP addresses. The proxy remains the final DNS/IP enforcement boundary for every connection.
+
 The proxy alone bridges the app network to a separate outbound network. A DNS relay in the proxy container forwards app DNS queries through the proxy container's Docker-managed resolver.
 
 The API is not directly published from its isolated container. A small Nginx ingress gateway forwards the host's loopback-bound port to the API. Its separate bridge network has IP masquerading disabled, and CI verifies that the gateway cannot open a direct public TCP connection. The gateway runs read-only, without Linux capabilities, and with no-new-privileges. Neither the Squid listener nor DNS relay is published to the host.
@@ -27,6 +29,8 @@ The self-hosted API requires a random `RANKBRIDGE_API_KEY` of at least 24 charac
 - Docker Compose builds the reference Squid/DNS relay from `deploy/egress-proxy`; API and worker use `http://egress-proxy:3128`.
 - API and worker set matching uppercase/lowercase HTTP(S) proxy variables so HTTPX and urllib integrations use Squid. `NO_PROXY` contains only loopback hosts; internal service names are not exempted from proxying.
 - API and worker validate required proxy settings at process startup. The worker's scheduled Search Console and Bing syncs therefore use the same controlled egress as crawler jobs.
+- AI endpoint configuration allows HTTP only for exact loopback hosts in local development; hosted proxy-required mode requires a publicly resolving HTTPS endpoint.
+- OIDC issuer, JWKS, authorization, token and redirect endpoints must be absolute HTTPS URLs with valid ports/hosts and no userinfo, fragments, loopback or non-public literal IPs.
 - API and worker are attached only to the internal `crawler-private` network. The Squid/DNS relay is the only service attached to both that network and the outbound `proxy-egress` network.
 - The relay listens on the private app network at `172.31.250.2:53` and forwards DNS through the proxy container's Docker-managed resolver. It includes a deterministic `rankbridge-rebind.invalid` test record resolving to a private address. DNS is not exposed to the host.
 - Squid resolves destinations through that relay, rejects non-public destination ranges and restricts destination ports to 80 and 443.

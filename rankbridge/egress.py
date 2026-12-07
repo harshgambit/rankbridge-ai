@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 from urllib.parse import urlsplit
 
@@ -9,6 +10,45 @@ from urllib.parse import urlsplit
 _PROXY_ENV_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
 _NO_PROXY_ENV_VARS = ("NO_PROXY", "no_proxy")
 _LOOPBACK_BYPASS = {"localhost", "127.0.0.1", "::1"}
+
+
+def validate_https_endpoint(value: str, *, name: str = "Endpoint") -> str:
+    """Validate the syntax and authority of an operator-configured HTTPS URL."""
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"{name} must be an absolute HTTPS URL with a valid port."
+        ) from exc
+
+    if (
+        not isinstance(value, str)
+        or not value
+        or value != value.strip()
+        or any(character.isspace() or ord(character) < 32 for character in value)
+        or parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.fragment
+        or (port is not None and port == 0)
+    ):
+        raise ValueError(
+            f"{name} must be an absolute HTTPS URL with a hostname and no credentials or fragment."
+        )
+
+    host = parsed.hostname.rstrip(".").lower()
+    if host == "localhost" or "%" in host:
+        raise ValueError(f"{name} must not use a loopback or scoped address.")
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address is not None and not address.is_global:
+        raise ValueError(f"{name} must not use a non-public IP address.")
+
+    return value
 
 
 def validate_application_egress_configuration() -> None:

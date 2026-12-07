@@ -82,3 +82,66 @@ def test_ai_endpoint_requires_https_except_localhost():
             sample_report(), api_key="secret", model="test-model",
             endpoint="http://remote.example/api",
         )
+
+
+@pytest.mark.parametrize("endpoint", [
+    "http://localhost.evil/api",
+    "http://127.0.0.1.evil/api",
+    "http://localhost@evil.com/api",
+    "http://user:pass@localhost:11434/v1",
+    "http://localhost:11434/v1#fragment",
+])
+def test_ai_endpoint_rejects_lookalike_hosts_and_url_credentials(endpoint):
+    with pytest.raises(AIConfigurationError):
+        analyze_report_with_ai(
+            sample_report(), api_key="secret", model="test-model", endpoint=endpoint,
+        )
+
+
+def test_ai_endpoint_allows_exact_loopback_http_for_local_development(monkeypatch):
+    def fake_post(url, **kwargs):
+        content = json.dumps({
+            "summary": "The audit report contains a focused improvement opportunity.",
+            "insights": [],
+            "limitations": ["This test uses a local development endpoint."],
+        })
+        return httpx.Response(200, request=httpx.Request("POST", url), json={
+            "choices": [{"message": {"content": content}}]
+        })
+
+    monkeypatch.delenv("RANKBRIDGE_REQUIRE_EGRESS_PROXY", raising=False)
+    monkeypatch.setattr("rankbridge.ai_analysis.httpx.post", fake_post)
+    result = analyze_report_with_ai(
+        sample_report(), api_key="secret", model="test-model",
+        endpoint="http://localhost:11434/v1/chat/completions",
+    )
+    assert result.provider_model == "test-model"
+
+
+def test_ai_endpoint_rejects_loopback_http_when_proxy_is_required(monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_REQUIRE_EGRESS_PROXY", "true")
+    with pytest.raises(AIConfigurationError, match="HTTPS"):
+        analyze_report_with_ai(
+            sample_report(), api_key="secret", model="test-model",
+            endpoint="http://localhost:11434/v1/chat/completions",
+        )
+
+
+def test_ai_endpoint_rejects_private_dns_resolution_when_proxy_is_required(monkeypatch):
+    proxy = "http://egress-proxy:3128"
+    monkeypatch.setenv("RANKBRIDGE_REQUIRE_EGRESS_PROXY", "true")
+    monkeypatch.setenv("RANKBRIDGE_EGRESS_PROXY", proxy)
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        monkeypatch.setenv(name, proxy)
+    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,::1")
+    monkeypatch.setenv("no_proxy", "localhost,127.0.0.1,::1")
+
+    def reject_private_resolution(url):
+        raise ValueError("private address")
+
+    monkeypatch.setattr("rankbridge.ai_analysis.validate_public_url", reject_private_resolution)
+    with pytest.raises(AIConfigurationError, match="public IP"):
+        analyze_report_with_ai(
+            sample_report(), api_key="secret", model="test-model",
+            endpoint="https://private-provider.example/v1/chat/completions",
+        )
