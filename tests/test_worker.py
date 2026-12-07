@@ -4,8 +4,8 @@ from datetime import datetime, timedelta, timezone
 from rankbridge import api
 from rankbridge.models import AuditReport
 from rankbridge.worker import (
-    _finish_success, _persist_progress, claim_next_job, process_next_job,
-    prune_retained_data,
+    _finish_success, _persist_progress, _renew_lease, claim_next_job,
+    process_next_job, prune_retained_data,
 )
 
 
@@ -465,3 +465,46 @@ def test_retention_is_disabled_by_default(tmp_path, monkeypatch):
     monkeypatch.delenv("RANKBRIDGE_ACTIVITY_RETENTION_DAYS", raising=False)
     result = prune_retained_data(path)
     assert result == {"audits_deleted": 0, "activity_events_deleted": 0}
+
+
+def test_expired_worker_lease_cannot_be_renewed_or_write_results(tmp_path):
+    path = make_database(tmp_path)
+    job = claim_next_job(path, worker_id="expired-owner", lease_seconds=30)
+    expired_at = "2000-01-01T00:00:00+00:00"
+    with api._connect(path) as db:
+        db.execute(
+            "UPDATE audit_queue SET lease_expires_at = ? WHERE audit_id = ?",
+            (expired_at, job["audit_id"]),
+        )
+
+    assert _renew_lease(path, job["audit_id"], "expired-owner", 30) is False
+    _persist_progress(
+        path, job["audit_id"], "expired-owner",
+        {"stage": "stale-worker", "pages_crawled": 99, "pages_skipped": 0},
+    )
+    _finish_success(
+        path, job["audit_id"], "expired-owner",
+        AuditReport(target="https://example.com", pages_crawled=99).model_dump_json(),
+    )
+
+    with api._connect(path) as db:
+        queue = db.execute(
+            "SELECT status, worker_id, lease_expires_at FROM audit_queue WHERE audit_id = ?",
+            (job["audit_id"],),
+        ).fetchone()
+        audit = db.execute(
+            "SELECT status, report_json FROM audits WHERE id = ?",
+            (job["audit_id"],),
+        ).fetchone()
+        progress = db.execute(
+            "SELECT stage, pages_crawled FROM audit_progress WHERE audit_id = ?",
+            (job["audit_id"],),
+        ).fetchone()
+
+    assert queue["status"] == "running"
+    assert queue["worker_id"] == "expired-owner"
+    assert queue["lease_expires_at"] == expired_at
+    assert audit["status"] == "running"
+    assert audit["report_json"] is None
+    assert progress["stage"] == "starting"
+    assert progress["pages_crawled"] == 0
