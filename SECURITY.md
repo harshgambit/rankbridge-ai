@@ -39,3 +39,8 @@ The self-hosted API requires a random `RANKBRIDGE_API_KEY` of at least 24 charac
 - The proxy is not published to the host. Do not attach untrusted containers to either proxy network.
 - CI tests loopback, metadata, private, shared, documentation, multicast, reserved and IPv6 destinations plus the synthetic DNS-to-private case through the crawler listener. It also verifies that the API listener allows built-in/custom provider hosts and denies an unrelated public domain from both API and worker.
 - Non-Compose deployments must apply equivalent API/worker-to-proxy and DNS-relay network policy plus a separately controlled ingress path. Provider-specific destination allowlists and production DNS-rebinding/IPv6 validation remain required.
+
+
+## Database backups
+
+The `rankbridge db-backup` command uses SQLite's online backup API, checks integrity before publishing the file, writes through a temporary file and restricts permissions to the owner where supported. Backup files contain tenant data and encrypted integration credentials; encrypt them at rest and in transit, restrict access, store copies off-host and apply a retention policy. The `db-restore` command verifies the source before replacing a target, but operators must stop the API and worker before restoring the live database. Scheduled offsite backups, tested disaster recovery and hosted retention controls are not provided by these CLI commands.
