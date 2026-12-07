@@ -12,9 +12,14 @@ def main() -> None:
         raise AssertionError("built-in Google provider domain was denied")
 
     # GitHub is supplied by CI as an operator-configured additional host.
-    custom = httpx.get("https://api.github.com", timeout=10)
-    if custom.status_code == 403:
-        raise AssertionError("operator-configured custom host was denied")
+    try:
+        custom = httpx.get("https://api.github.com/zen", timeout=10)
+    except httpx.ProxyError as exc:
+        raise AssertionError("operator-configured custom host was denied by Squid") from exc
+    if custom.status_code != 200:
+        raise AssertionError(
+            f"operator-configured custom host returned unexpected HTTP {custom.status_code}"
+        )
 
     # General public browsing belongs on the crawler listener, not the
     # application-integration listener.
