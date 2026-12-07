@@ -2515,6 +2515,20 @@ class BingSyncRequest(BaseModel):
         return self
 
 
+class BingScheduleCreate(BaseModel):
+    site_url: str = Field(min_length=1, max_length=2048)
+    lookback_days: int = Field(default=28, ge=7, le=90)
+    frequency_hours: int = Field(default=24, ge=6, le=168)
+
+    @field_validator("site_url")
+    @classmethod
+    def normalize_site_url(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Bing Webmaster site URL is required.")
+        return normalized
+
+
 class WordPressDraftRequest(BaseModel):
     post_id: int = Field(ge=1)
     audit_id: str = Field(min_length=1, max_length=128)
@@ -3736,10 +3750,13 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 "SELECT 1 FROM bing_connections WHERE organization_id = ?",
                 (principal.organization_id,),
             ).fetchone()
-        configured = all(os.getenv(name) for name in (
-            "RANKBRIDGE_BING_CLIENT_ID", "RANKBRIDGE_BING_CLIENT_SECRET",
-            "RANKBRIDGE_BING_REDIRECT_URI", "RANKBRIDGE_TOKEN_ENCRYPTION_KEY",
-        ))
+        configured = (
+            all(os.getenv(name) for name in (
+                "RANKBRIDGE_BING_CLIENT_ID", "RANKBRIDGE_BING_CLIENT_SECRET",
+                "RANKBRIDGE_BING_REDIRECT_URI", "RANKBRIDGE_TOKEN_ENCRYPTION_KEY",
+            ))
+            and os.getenv("RANKBRIDGE_BING_REDIRECT_URI", "").startswith("https://")
+        )
         return {"connected": row is not None, "configured": configured}
 
     @app.get("/v1/integrations/bing-webmaster/sites", dependencies=auth)
@@ -3834,6 +3851,180 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             for row in rows
         ]
 
+    @app.get("/v1/integrations/bing-webmaster/schedules", dependencies=auth)
+    def list_bing_schedules(principal: RequestPrincipal = Depends(authenticate)):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:read")
+        with _connect(db_path) as db:
+            rows = db.execute(
+                """SELECT id, site_url, lookback_days, frequency_hours, enabled,
+                          next_run_at, last_run_at, last_error, created_at, updated_at
+                   FROM bing_sync_schedules WHERE organization_id = ?
+                   ORDER BY created_at DESC""",
+                (principal.organization_id,),
+            ).fetchall()
+        return [{**dict(row), "enabled": bool(row["enabled"])} for row in rows]
+
+    @app.post("/v1/integrations/bing-webmaster/schedules", status_code=201, dependencies=auth)
+    def create_bing_schedule(
+        payload: BingScheduleCreate,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        settings = bing_settings()
+        from .bing_webmaster import get_bing_refresh_token
+        now = _now()
+        with _connect(db_path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            token = get_bing_refresh_token(
+                db, organization_id=principal.organization_id,
+                encryption_key=settings["encryption_key"],
+            )
+            if token is None:
+                raise HTTPException(status_code=404, detail="Bing Webmaster is not connected.")
+            existing = db.execute(
+                """SELECT id, enabled FROM bing_sync_schedules
+                   WHERE organization_id = ? AND site_url = ?""",
+                (principal.organization_id, payload.site_url),
+            ).fetchone()
+            max_schedules = max(1, min(
+                50, int(os.getenv("RANKBRIDGE_TENANT_MAX_BING_SCHEDULES", "5"))
+            ))
+            active_schedules = db.execute(
+                "SELECT COUNT(*) FROM bing_sync_schedules WHERE organization_id = ? AND enabled = 1",
+                (principal.organization_id,),
+            ).fetchone()[0]
+            if (existing is None or not existing["enabled"]) and active_schedules >= max_schedules:
+                raise HTTPException(
+                    status_code=429,
+                    detail="This workspace has reached its active Bing refresh schedule limit.",
+                )
+            schedule_id = existing["id"] if existing else str(uuid.uuid4())
+            if existing:
+                db.execute(
+                    """UPDATE bing_sync_schedules
+                       SET lookback_days = ?, frequency_hours = ?, enabled = 1,
+                           next_run_at = ?, last_error = NULL,
+                           worker_id = NULL, lease_expires_at = NULL, updated_at = ?
+                       WHERE id = ? AND organization_id = ?""",
+                    (payload.lookback_days, payload.frequency_hours, now, now,
+                     schedule_id, principal.organization_id),
+                )
+            else:
+                db.execute(
+                    """INSERT INTO bing_sync_schedules
+                       (id, organization_id, site_url, lookback_days, frequency_hours,
+                        enabled, next_run_at, created_by_user_id, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)""",
+                    (schedule_id, principal.organization_id, payload.site_url,
+                     payload.lookback_days, payload.frequency_hours, now,
+                     principal.actor_user_id, now, now),
+                )
+            record_tenant_event(
+                db, principal, action="integration.bing_webmaster.schedule_created",
+                resource_type="bing_schedule", resource_id=schedule_id,
+                metadata={"site_url": payload.site_url,
+                          "frequency_hours": payload.frequency_hours},
+            )
+            row = db.execute(
+                """SELECT id, site_url, lookback_days, frequency_hours, enabled,
+                          next_run_at, last_run_at, last_error, created_at, updated_at
+                   FROM bing_sync_schedules WHERE id = ? AND organization_id = ?""",
+                (schedule_id, principal.organization_id),
+            ).fetchone()
+        result = dict(row)
+        result["enabled"] = bool(result["enabled"])
+        return result
+
+    @app.post("/v1/integrations/bing-webmaster/schedules/{schedule_id}/pause", dependencies=auth)
+    def pause_bing_schedule(
+        schedule_id: str, principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        with _connect(db_path) as db:
+            cursor = db.execute(
+                """UPDATE bing_sync_schedules SET enabled = 0, updated_at = ?
+                   WHERE id = ? AND organization_id = ?""",
+                (_now(), schedule_id, principal.organization_id),
+            )
+            if cursor.rowcount != 1:
+                raise HTTPException(status_code=404, detail="Bing refresh schedule not found.")
+            record_tenant_event(
+                db, principal, action="integration.bing_webmaster.schedule_paused",
+                resource_type="bing_schedule", resource_id=schedule_id,
+            )
+        return {"id": schedule_id, "enabled": False}
+
+    @app.post("/v1/integrations/bing-webmaster/schedules/{schedule_id}/resume", dependencies=auth)
+    def resume_bing_schedule(
+        schedule_id: str, principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        now = _now()
+        settings = bing_settings()
+        from .bing_webmaster import get_bing_refresh_token
+        with _connect(db_path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            token = get_bing_refresh_token(
+                db, organization_id=principal.organization_id,
+                encryption_key=settings["encryption_key"],
+            )
+            if token is None:
+                raise HTTPException(status_code=404, detail="Bing Webmaster is not connected.")
+            active = db.execute(
+                "SELECT COUNT(*) FROM bing_sync_schedules WHERE organization_id = ? AND enabled = 1",
+                (principal.organization_id,),
+            ).fetchone()[0]
+            current = db.execute(
+                "SELECT enabled FROM bing_sync_schedules WHERE id = ? AND organization_id = ?",
+                (schedule_id, principal.organization_id),
+            ).fetchone()
+            if current is None:
+                raise HTTPException(status_code=404, detail="Bing refresh schedule not found.")
+            max_schedules = max(1, min(
+                50, int(os.getenv("RANKBRIDGE_TENANT_MAX_BING_SCHEDULES", "5"))
+            ))
+            if not current["enabled"] and active >= max_schedules:
+                raise HTTPException(
+                    status_code=429,
+                    detail="This workspace has reached its active Bing refresh schedule limit.",
+                )
+            cursor = db.execute(
+                """UPDATE bing_sync_schedules
+                   SET enabled = 1, next_run_at = ?, last_error = NULL, updated_at = ?
+                   WHERE id = ? AND organization_id = ?""",
+                (now, now, schedule_id, principal.organization_id),
+            )
+            if cursor.rowcount != 1:
+                raise HTTPException(status_code=404, detail="Bing refresh schedule not found.")
+            record_tenant_event(
+                db, principal, action="integration.bing_webmaster.schedule_resumed",
+                resource_type="bing_schedule", resource_id=schedule_id,
+            )
+        return {"id": schedule_id, "enabled": True, "next_run_at": now}
+
+    @app.delete("/v1/integrations/bing-webmaster/schedules/{schedule_id}", status_code=204, dependencies=auth)
+    def delete_bing_schedule(
+        schedule_id: str, principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        require_scope(principal, "audits:write")
+        with _connect(db_path) as db:
+            cursor = db.execute(
+                "DELETE FROM bing_sync_schedules WHERE id = ? AND organization_id = ?",
+                (schedule_id, principal.organization_id),
+            )
+            if cursor.rowcount != 1:
+                raise HTTPException(status_code=404, detail="Bing refresh schedule not found.")
+            record_tenant_event(
+                db, principal, action="integration.bing_webmaster.schedule_deleted",
+                resource_type="bing_schedule", resource_id=schedule_id,
+            )
+        return None
+
     @app.delete("/v1/integrations/bing-webmaster", dependencies=auth)
     def disconnect_bing_webmaster(principal: RequestPrincipal = Depends(authenticate)):
         require_browser_principal(principal)
@@ -3841,6 +4032,13 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         from .bing_webmaster import disconnect_bing
         with _connect(db_path) as db:
             removed = disconnect_bing(db, organization_id=principal.organization_id)
+            db.execute(
+                """UPDATE bing_sync_schedules
+                   SET enabled = 0, worker_id = NULL, lease_expires_at = NULL,
+                       last_error = 'Bing connection disconnected.', updated_at = ?
+                   WHERE organization_id = ?""",
+                (_now(), principal.organization_id),
+            )
             if removed:
                 record_tenant_event(
                     db, principal, action="integration.bing_webmaster.disconnected",

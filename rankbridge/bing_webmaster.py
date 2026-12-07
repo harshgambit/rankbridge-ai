@@ -56,6 +56,25 @@ def initialize_bing_schema(db: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_bing_syncs_org_created
             ON bing_syncs(organization_id, created_at DESC);
+        CREATE TABLE IF NOT EXISTS bing_sync_schedules (
+            id TEXT PRIMARY KEY,
+            organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+            site_url TEXT NOT NULL,
+            lookback_days INTEGER NOT NULL CHECK(lookback_days BETWEEN 7 AND 90),
+            frequency_hours INTEGER NOT NULL CHECK(frequency_hours BETWEEN 6 AND 168),
+            enabled INTEGER NOT NULL DEFAULT 1,
+            next_run_at TEXT NOT NULL,
+            last_run_at TEXT,
+            last_error TEXT,
+            worker_id TEXT,
+            lease_expires_at TEXT,
+            created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(organization_id, site_url)
+        );
+        CREATE INDEX IF NOT EXISTS idx_bing_sync_schedules_due
+            ON bing_sync_schedules(enabled, next_run_at);
     """)
 
 

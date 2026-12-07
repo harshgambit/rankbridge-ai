@@ -494,6 +494,7 @@ def run_worker() -> None:
     print("RankBridge audit worker started.")
     last_retention_run = 0.0
     last_gsc_schedule_run = 0.0
+    last_bing_schedule_run = 0.0
     while True:
         try:
             now_monotonic = time.monotonic()
@@ -512,6 +513,12 @@ def run_worker() -> None:
                 if processed_schedules:
                     print(f"RankBridge processed {processed_schedules} scheduled Search Console sync(s).")
                 last_gsc_schedule_run = now_monotonic
+            if now_monotonic - last_bing_schedule_run >= 60:
+                from .bing_scheduler import process_due_bing_schedules
+                processed_bing = process_due_bing_schedules(db_path, worker_id=worker_id)
+                if processed_bing:
+                    print(f"RankBridge processed {processed_bing} scheduled Bing sync(s).")
+                last_bing_schedule_run = now_monotonic
             worked = process_next_job(
                 db_path, worker_id=worker_id, lease_seconds=lease_seconds,
                 max_concurrent_per_tenant=max_concurrent,

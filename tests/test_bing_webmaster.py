@@ -1,7 +1,7 @@
 import base64
 import json
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
@@ -237,3 +237,150 @@ def test_bing_oauth_callback_sites_sync_and_disconnect(tmp_path, monkeypatch):
             "SELECT COUNT(*) FROM bing_connections WHERE organization_id = ?",
             (organization_id,),
         ).fetchone()[0] == 0
+
+
+
+def test_bing_schedule_worker_persists_tenant_scoped_traffic_snapshot(tmp_path, monkeypatch):
+    client = configured_client(tmp_path, monkeypatch)
+    organization_id, user_id, session, cookies = create_browser_user(
+        client, subject="bing-scheduled-worker", connected=True,
+    )
+    now = datetime.now(timezone.utc) + timedelta(minutes=1)
+    created = now.isoformat()
+    with api._connect(client.app.state.database_path) as db:
+        db.execute(
+            """INSERT INTO bing_sync_schedules
+               (id, organization_id, site_url, lookback_days, frequency_hours,
+                enabled, next_run_at, created_by_user_id, created_at, updated_at)
+               VALUES ('bing-schedule-1', ?, 'https://example.com/', 28, 24,
+                       1, ?, ?, ?, ?)""",
+            (organization_id, created, user_id, created, created),
+        )
+
+    def fake_post(url, **kwargs):
+        assert kwargs["data"]["grant_type"] == "refresh_token"
+        return SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"access_token": "bing-scheduled-access"},
+        )
+
+    end_day = now.date() - timedelta(days=3)
+    sample_day = end_day - timedelta(days=2)
+    sample_ms = int(datetime(
+        sample_day.year, sample_day.month, sample_day.day,
+        tzinfo=timezone.utc,
+    ).timestamp() * 1000)
+
+    def fake_get(url, **kwargs):
+        assert kwargs["headers"]["Authorization"] == "Bearer bing-scheduled-access"
+        if url.endswith("/GetUserSites"):
+            return SimpleNamespace(
+                raise_for_status=lambda: None,
+                json=lambda: {"d": [{"Url": "https://example.com/"}]},
+            )
+        return SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"d": [
+                {"Date": f"/Date({sample_ms}+0000)/", "Clicks": 7, "Impressions": 70},
+            ]},
+        )
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx, "get", fake_get)
+    from rankbridge.bing_scheduler import process_due_bing_schedules
+    assert process_due_bing_schedules(
+        client.app.state.database_path, worker_id="bing-worker-one", now=now,
+    ) == 1
+
+    with api._connect(client.app.state.database_path) as db:
+        sync = db.execute(
+            "SELECT report_json FROM bing_syncs WHERE organization_id = ?",
+            (organization_id,),
+        ).fetchone()
+        schedule = db.execute(
+            """SELECT last_run_at, next_run_at, last_error, worker_id
+               FROM bing_sync_schedules WHERE id = 'bing-schedule-1'"""
+        ).fetchone()
+        event = db.execute(
+            """SELECT action FROM tenant_audit_events
+               WHERE action = 'integration.bing_webmaster.scheduled_synced'"""
+        ).fetchone()
+    report = json.loads(sync["report_json"])
+    assert report["clicks"] == 7
+    assert report["impressions"] == 70
+    assert schedule["last_run_at"] == now.isoformat()
+    assert schedule["last_error"] is None
+    assert schedule["worker_id"] is None
+    assert datetime.fromisoformat(schedule["next_run_at"]) > now
+    assert event["action"] == "integration.bing_webmaster.scheduled_synced"
+
+
+def test_bing_schedule_api_enforces_workspace_cap_and_disconnect_pauses(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_TENANT_MAX_BING_SCHEDULES", "1")
+    client = configured_client(tmp_path, monkeypatch)
+    organization_id, user_id, session, cookies = create_browser_user(
+        client, subject="bing-schedule-api", connected=True,
+    )
+    first = client.post(
+        "/v1/integrations/bing-webmaster/schedules",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"site_url": "https://example.com/"},
+    )
+    assert first.status_code == 201
+    assert first.json()["enabled"] is True
+    updated = client.post(
+        "/v1/integrations/bing-webmaster/schedules",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"site_url": "https://example.com/", "frequency_hours": 48},
+    )
+    assert updated.status_code == 201
+    assert updated.json()["id"] == first.json()["id"]
+    assert updated.json()["frequency_hours"] == 48
+    limited = client.post(
+        "/v1/integrations/bing-webmaster/schedules",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"site_url": "https://another.example/"},
+    )
+    assert limited.status_code == 429
+
+    paused = client.post(
+        f"/v1/integrations/bing-webmaster/schedules/{first.json()['id']}/pause",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert paused.status_code == 200
+    second = client.post(
+        "/v1/integrations/bing-webmaster/schedules",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"site_url": "https://another.example/"},
+    )
+    assert second.status_code == 201
+    resume = client.post(
+        f"/v1/integrations/bing-webmaster/schedules/{first.json()['id']}/resume",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert resume.status_code == 429
+    deleted = client.delete(
+        f"/v1/integrations/bing-webmaster/schedules/{second.json()['id']}",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert deleted.status_code == 204
+
+    disconnected = client.delete(
+        "/v1/integrations/bing-webmaster",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert disconnected.status_code == 200
+    with api._connect(client.app.state.database_path) as db:
+        rows = db.execute(
+            "SELECT enabled, worker_id, lease_expires_at FROM bing_sync_schedules WHERE organization_id = ?",
+            (organization_id,),
+        ).fetchall()
+    assert rows and all(row["enabled"] == 0 and row["worker_id"] is None for row in rows)

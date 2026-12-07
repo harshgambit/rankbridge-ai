@@ -114,3 +114,39 @@
   gap: 0.35rem;
   min-width: 220px;
 }
+
+
+.bing-schedule-section {
+  display: grid;
+  gap: 0.8rem;
+  margin: 1.25rem 0;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line, #d9e1e8);
+}
+.bing-schedule-section h3,
+.bing-schedule-section p {
+  margin: 0;
+}
+.bing-schedule-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem;
+}
+.bing-schedule-form label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 150px;
+}
+.bing-schedule-section .badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0.25rem 0.55rem;
+  font-size: 0.75rem;
+  background: var(--surface-strong, #edf2f7);
+}
+.bing-schedule-section .badge-success {
+  background: #e8f5ed;
+  color: #17663b;
+}

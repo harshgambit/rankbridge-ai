@@ -53,7 +53,7 @@ finding references, endpoint transport policy and evidence limits.
 - [x] Conservative, threshold-based review signals for significant Search Console changes.
 - [x] User-controlled refresh and provider-side refresh-token revocation.
 - [x] Tenant-scoped scheduled Search Console refresh with pause/resume/delete, owner revalidation and bounded worker processing.
-- [ ] Bing Webmaster Tools integration where supported.
+- [x] Read-only Bing Webmaster OAuth integration for registered sites and daily clicks/impressions, including tenant-scoped scheduled refresh; query/page-level analytics remain planned.
 
 Observed Search Console metrics remain separate from crawler-derived heuristic
 scores. Review signals are threshold-based prompts, not proof of causes.
