@@ -624,6 +624,70 @@
     }
   }
 
+  async function loadBingSites() {
+    const select = $("#bing-site");
+    const sites = await request("/v1/integrations/bing-webmaster/sites");
+    select.replaceChildren();
+    sites.forEach((site) => {
+      const option = document.createElement("option");
+      option.value = site.site_url;
+      option.textContent = site.name || site.site_url;
+      select.append(option);
+    });
+    $("#bing-sync-button").disabled = sites.length === 0;
+    if (!sites.length) {
+      showMessage("#bing-message", "No Bing Webmaster sites are available for this account.", true);
+    }
+  }
+
+  async function loadBingHistory() {
+    const root = $("#bing-sync-history");
+    const history = await request("/v1/integrations/bing-webmaster/history");
+    root.replaceChildren();
+    if (!history.length) {
+      root.append(node("p", "empty-state", "No Bing traffic snapshots yet."));
+      return;
+    }
+    history.forEach((entry) => {
+      const card = node("article", "visibility-card");
+      card.append(node("strong", "", entry.site_url));
+      card.append(node("p", "muted",
+        entry.start_date + " to " + entry.end_date));
+      const report = entry.report || {};
+      card.append(node("p", "muted",
+        Number(report.clicks || 0).toLocaleString() + " clicks · " +
+        Number(report.impressions || 0).toLocaleString() + " impressions"));
+      root.append(card);
+    });
+  }
+
+  async function loadBingIntegration() {
+    const connect = $("#bing-connect-button");
+    const connected = $("#bing-connected");
+    try {
+      const status = await request("/v1/integrations/bing-webmaster/status");
+      if (!status.configured) {
+        connect.disabled = true;
+        connected.hidden = true;
+        showMessage("#bing-connect-message",
+          "Bing OAuth is not configured. Set RANKBRIDGE_BING_CLIENT_ID, RANKBRIDGE_BING_CLIENT_SECRET and RANKBRIDGE_BING_REDIRECT_URI.");
+        return;
+      }
+      connect.disabled = false;
+      if (!status.connected) {
+        connect.hidden = false;
+        connected.hidden = true;
+        return;
+      }
+      connect.hidden = true;
+      connected.hidden = false;
+      await loadBingSites();
+      await loadBingHistory();
+    } catch (error) {
+      showMessage("#bing-connect-message", error.message, true);
+    }
+  }
+
   async function startDomainVerification(project, button, card, method) {
     button.disabled = true;
     const methodLabel = method === "dns_txt" ? "DNS TXT" : "HTTPS file";
@@ -1079,10 +1143,15 @@
       await loadVisibilityImports();
       defaultGscDates();
       await loadGscIntegration();
+      await loadBingIntegration();
       await loadWordPressStatus();
       const params = new URLSearchParams(window.location.search);
       if (params.get("gsc") === "connected") {
         showMessage("#gsc-connect-message", "Google Search Console connected successfully.");
+        window.history.replaceState({}, "", "/dashboard");
+      }
+      if (params.get("bing") === "connected") {
+        showMessage("#bing-connect-message", "Bing Webmaster connected successfully.");
         window.history.replaceState({}, "", "/dashboard");
       }
     } catch (_) {
@@ -1098,6 +1167,7 @@
       await loadProjects();
       await loadVisibilityImports();
       $("#gsc-panel").hidden = true;
+      $("#bing-panel").hidden = true;
       $("#wordpress-panel").hidden = true;
       connectPanel.hidden = true;
       workspace.hidden = false;
@@ -1236,6 +1306,43 @@
     } finally {
       button.disabled = $("#gsc-property").selectedOptions.length === 0 ||
         $("#gsc-property").selectedOptions[0].disabled;
+    }
+  });
+
+  $("#bing-connect-button").addEventListener("click", () => {
+    window.location.href = "/integrations/bing-webmaster/connect";
+  });
+
+  $("#bing-sync-button").addEventListener("click", async () => {
+    const button = $("#bing-sync-button");
+    button.disabled = true;
+    try {
+      const report = await request("/v1/integrations/bing-webmaster/sync", {
+        method: "POST",
+        body: JSON.stringify({site_url: $("#bing-site").value})
+      });
+      showMessage("#bing-message",
+        "Bing snapshot saved: " + Number(report.clicks || 0).toLocaleString() +
+        " clicks and " + Number(report.impressions || 0).toLocaleString() + " impressions.");
+      await loadBingHistory();
+    } catch (error) {
+      showMessage("#bing-message", error.message, true);
+    } finally {
+      button.disabled = !$("#bing-site").value;
+    }
+  });
+
+  $("#bing-disconnect-button").addEventListener("click", async () => {
+    const button = $("#bing-disconnect-button");
+    button.disabled = true;
+    try {
+      await request("/v1/integrations/bing-webmaster", {method: "DELETE"});
+      $("#bing-connected").hidden = true;
+      $("#bing-connect-button").hidden = false;
+      showMessage("#bing-connect-message", "Bing connection removed from this workspace. Revoke the app from Bing account settings if needed.");
+    } catch (error) {
+      showMessage("#bing-message", error.message, true);
+      button.disabled = false;
     }
   });
 
