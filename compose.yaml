@@ -12,10 +12,10 @@ services:
       RANKBRIDGE_COOKIE_SECURE: "true"
       RANKBRIDGE_EGRESS_PROXY: http://egress-proxy:3128
       RANKBRIDGE_REQUIRE_EGRESS_PROXY: "true"
-      HTTP_PROXY: http://egress-proxy:3128
-      HTTPS_PROXY: http://egress-proxy:3128
-      http_proxy: http://egress-proxy:3128
-      https_proxy: http://egress-proxy:3128
+      HTTP_PROXY: http://egress-proxy:3129
+      HTTPS_PROXY: http://egress-proxy:3129
+      http_proxy: http://egress-proxy:3129
+      https_proxy: http://egress-proxy:3129
       NO_PROXY: localhost,127.0.0.1,::1
       no_proxy: localhost,127.0.0.1,::1
     dns:
@@ -69,14 +69,15 @@ services:
     build: ./deploy/egress-proxy
     image: rankbridge-egress-proxy:local
     restart: unless-stopped
-    # The proxy bridges the isolated app network to outbound connectivity.
-    # It relays DNS to app services but does not publish either service port.
+    # 3128 is public-web crawling; 3129 is allowlisted API/provider egress.
+    environment:
+      RANKBRIDGE_API_EGRESS_ALLOWED_HOSTS: ${RANKBRIDGE_API_EGRESS_ALLOWED_HOSTS:-}
     networks:
       crawler-private:
         ipv4_address: 172.31.250.2
       proxy-egress: {}
     healthcheck:
-      test: ["CMD", "nc", "-z", "127.0.0.1", "3128"]
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 3128 && nc -z 127.0.0.1 3129"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -96,10 +97,10 @@ services:
       RANKBRIDGE_TENANT_MAX_CONCURRENT_AUDITS: 1
       RANKBRIDGE_EGRESS_PROXY: http://egress-proxy:3128
       RANKBRIDGE_REQUIRE_EGRESS_PROXY: "true"
-      HTTP_PROXY: http://egress-proxy:3128
-      HTTPS_PROXY: http://egress-proxy:3128
-      http_proxy: http://egress-proxy:3128
-      https_proxy: http://egress-proxy:3128
+      HTTP_PROXY: http://egress-proxy:3129
+      HTTPS_PROXY: http://egress-proxy:3129
+      http_proxy: http://egress-proxy:3129
+      https_proxy: http://egress-proxy:3129
       NO_PROXY: localhost,127.0.0.1,::1
       no_proxy: localhost,127.0.0.1,::1
     dns:
