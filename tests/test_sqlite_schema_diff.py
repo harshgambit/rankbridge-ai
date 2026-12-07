@@ -86,4 +86,4 @@ def test_schema_diff_serialization_is_deterministic():
 
     assert first == second
     assert json.loads(first)["tables"]["changed"]
-    assert first.endswith("\\n")
+    assert first.endswith("\n")
