@@ -661,6 +661,72 @@
     });
   }
 
+  async function loadBingSchedules() {
+    const root = $("#bing-schedules-list");
+    const schedules = await request("/v1/integrations/bing-webmaster/schedules");
+    root.replaceChildren();
+    if (!schedules.length) {
+      root.append(node("p", "empty-state", "No automatic Bing refresh schedules yet."));
+      return;
+    }
+    schedules.forEach((schedule) => {
+      const card = node("article", "visibility-card");
+      const heading = node("div", "visibility-card-heading");
+      heading.append(
+        node("strong", "", schedule.site_url),
+        node("span", schedule.enabled ? "badge badge-success" : "badge",
+          schedule.enabled ? "Active" : "Paused")
+      );
+      card.append(heading);
+      card.append(node("p", "muted",
+        "Every " + schedule.frequency_hours + " hours · last " +
+        schedule.lookback_days + " days"));
+      card.append(node("p", "muted",
+        "Next run: " + new Date(schedule.next_run_at).toLocaleString()));
+      if (schedule.last_run_at) {
+        card.append(node("p", "muted",
+          "Last successful sync: " + new Date(schedule.last_run_at).toLocaleString()));
+      }
+      if (schedule.last_error) card.append(node("p", "error", schedule.last_error));
+      const actions = node("div", "card-actions");
+      const toggle = node("button", "button-secondary",
+        schedule.enabled ? "Pause" : "Resume");
+      toggle.type = "button";
+      toggle.addEventListener("click", async () => {
+        toggle.disabled = true;
+        try {
+          await request(
+            "/v1/integrations/bing-webmaster/schedules/" +
+              encodeURIComponent(schedule.id) + (schedule.enabled ? "/pause" : "/resume"),
+            {method: "POST"}
+          );
+          await loadBingSchedules();
+        } catch (error) {
+          showMessage("#bing-message", error.message, true);
+          toggle.disabled = false;
+        }
+      });
+      const remove = node("button", "button-secondary", "Delete");
+      remove.type = "button";
+      remove.addEventListener("click", async () => {
+        remove.disabled = true;
+        try {
+          await request(
+            "/v1/integrations/bing-webmaster/schedules/" + encodeURIComponent(schedule.id),
+            {method: "DELETE"}
+          );
+          await loadBingSchedules();
+        } catch (error) {
+          showMessage("#bing-message", error.message, true);
+          remove.disabled = false;
+        }
+      });
+      actions.append(toggle, remove);
+      card.append(actions);
+      root.append(card);
+    });
+  }
+
   async function loadBingIntegration() {
     const connect = $("#bing-connect-button");
     const connected = $("#bing-connected");
@@ -683,6 +749,7 @@
       connected.hidden = false;
       await loadBingSites();
       await loadBingHistory();
+      await loadBingSchedules();
     } catch (error) {
       showMessage("#bing-connect-message", error.message, true);
     }
@@ -1325,6 +1392,28 @@
         "Bing snapshot saved: " + Number(report.clicks || 0).toLocaleString() +
         " clicks and " + Number(report.impressions || 0).toLocaleString() + " impressions.");
       await loadBingHistory();
+    } catch (error) {
+      showMessage("#bing-message", error.message, true);
+    } finally {
+      button.disabled = !$("#bing-site").value;
+    }
+  });
+
+  $("#bing-schedule-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = $("#bing-schedule-submit");
+    button.disabled = true;
+    try {
+      await request("/v1/integrations/bing-webmaster/schedules", {
+        method: "POST",
+        body: JSON.stringify({
+          site_url: $("#bing-site").value,
+          lookback_days: Number($("#bing-schedule-lookback").value),
+          frequency_hours: Number($("#bing-schedule-frequency").value)
+        })
+      });
+      showMessage("#bing-message", "Automatic Bing refresh is enabled.");
+      await loadBingSchedules();
     } catch (error) {
       showMessage("#bing-message", error.message, true);
     } finally {
