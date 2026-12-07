@@ -29,10 +29,8 @@ The audit writes `rankbridge-report.json` and `rankbridge-report.html`. The fixe
 - Explicit robots.txt retrieval status notes
 - HTTP response status
 - Missing or unusually long page titles
-- Missing meta descriptions and canonical links
-- Invalid, relative, cross-host, and multiple canonical declarations
-- Sitemap-versus-canonical mismatches for manual review
-- Duplicate titles and meta descriptions across crawled pages
+- Missing meta descriptions and canonical links\n- Invalid, relative, cross-host, and multiple canonical declarations
+- Sitemap-versus-canonical mismatches for manual review\n- Duplicate titles and meta descriptions across crawled pages
 - Missing H1 headings and basic heading structure
 - Images with missing or empty alt attributes
 - Internal links and main-content landmark presence
@@ -110,12 +108,14 @@ $env:RANKBRIDGE_DATABASE_PATH = "D:\\rankbridge-data\\rankbridge.sqlite3"
 uvicorn rankbridge.api:app --host 127.0.0.1 --port 8000
 ```
 
+
+
 ### One-command Windows startup
 
 After installing the project with `python -m pip install -e .`, run this from the repository root in PowerShell:
 
 ```powershell
-.\\scripts\\start-rankbridge.ps1
+.\scripts\start-rankbridge.ps1
 ```
 
 The script generates a temporary API key if one is not already set, stores the SQLite database under your Windows Local AppData folder, and binds the server to localhost only. Copy the displayed key into the dashboard. The key is regenerated on a new PowerShell session unless you set your own `RANKBRIDGE_API_KEY`.
@@ -143,6 +143,7 @@ Send `Authorization: Bearer $RANKBRIDGE_API_KEY` with every `/v1` request. The s
 Audit jobs and their latest progress snapshots are persisted in SQLite. Run the dedicated worker process alongside the API; expired leases are recovered after a worker restart, and crawl counters are retained while the job resumes. The dashboard consumes the authenticated progress event stream and displays real stage/page counts without inventing a percentage. Clients can reconnect with the `after_id` query parameter to resume from a previously received event ID. This is still a single-node SQLite queue, not a horizontally scalable multi-host worker system.
 
 Tenant provisioning is available only through a trusted local operator shell. After verifying a user through your identity provider outside RankBridge, provision the organization and one-time API key with `rankbridge tenant-create --name "Acme" --identity-provider "https://issuer.example/" --external-subject "verified-subject"`. The command does not perform or verify login; never pass an unverified subject. It prints the raw API key once. Revoke it with `rankbridge tenant-key-revoke --organization-id ORG_ID --key-id KEY_ID`. Set `RANKBRIDGE_DATABASE_PATH` or pass `--database` so the CLI and API use the same database. Browser OIDC authorization-code login and opaque sessions are implemented as an opt-in self-hosted feature. Configure all OIDC values below before enabling it. Invitations, team management, password login and self-service organization creation are not implemented. The durable SQLite queue supports a dedicated worker and lease recovery, but remains single-node and does not provide distributed multi-host execution. This is **not production-ready hosted SaaS**. Before public deployment add verified identity onboarding, domain ownership checks, multi-host queue coordination, HTTPS, secret rotation, scheduled offsite backups, operational monitoring and an independent security review. The current SQLite deployment includes organization-scoped API rate limits and audit-submission throttles, but a multi-host deployment needs a shared Redis-backed limiter. Bind to localhost for local use.
+
 
 ### Export and compare SQLite schema metadata
 
@@ -240,14 +241,16 @@ The MCP server does not execute fixes or modify websites. Configure the client t
 RankBridge can summarize a CSV export from the Google Search Console Performance report. Export a **Queries** or **Pages** table, then run:
 
 ```powershell
-rankbridge visibility .\\gsc-queries.csv --output .\\visibility.json
+rankbridge visibility .\gsc-queries.csv --output .\visibility.json
 ```
 
 The importer reports clicks, impressions, CTR, and impression-weighted average position, plus the top 20 queries or pages. It rejects malformed rows and records warnings. These are imported Search Console observations and are kept separate from RankBridge's heuristic audit score. The optional Google OAuth integration and scheduled Search Console refresh workflow are documented below; Bing API integration remains planned.
 
+
 ## Optional AI analysis
 
-The core crawler and deterministic checks work without an AI provider. To generate an evidence-grounded advisory analysis, configure an OpenAI-compatible endpoint:
+The core crawler and deterministic checks work without an AI provider. To generate
+an evidence-grounded advisory analysis, configure an OpenAI-compatible endpoint:
 
 ```powershell
 $env:RANKBRIDGE_AI_API_KEY = "your-provider-api-key"
@@ -257,25 +260,55 @@ $env:RANKBRIDGE_AI_ENDPOINT = "https://api.openai.com/v1/chat/completions"
 rankbridge analyze-ai --input rankbridge-report.json --output rankbridge-ai-analysis.json
 ```
 
-The AI layer receives a bounded set of existing audit findings, must cite known finding codes, and cannot execute fixes. Provider credentials are read from the environment and are not included in reports. Use a provider you trust before sending website audit details to it. HTTPS is required except for localhost development endpoints. This optional integration is not required for local audits and does not promise rankings or AI citations.
+The AI layer receives a bounded set of existing audit findings, must cite known
+finding codes, and cannot execute fixes. Provider credentials are read from the
+environment and are not included in reports. Use a provider you trust before
+sending website audit details to it. HTTPS is required except for localhost
+development endpoints. This optional integration is not required for local
+audits and does not promise rankings or AI citations.
 
-See [PRODUCT_ROADMAP.md](PRODUCT_ROADMAP.md) for the full AI, SaaS, search visibility and approval-controlled automation roadmap.
+See [PRODUCT_ROADMAP.md](PRODUCT_ROADMAP.md) for the full AI, SaaS, search
+visibility and approval-controlled automation roadmap.
+
 
 ## OIDC identity verification foundation (optional)
 
-Install the authentication extra with `python -m pip install -e ".[auth]"`. The provider-neutral `rankbridge.oidc.verify_id_token` helper validates RS256 ID tokens using a configured issuer, audience and trusted JWKS URL. It checks signature, issuer, audience, expiry, issued-at time, subject, nonce, and the authorized-party claim when multiple audiences are present. Tokens and login nonces are size/strength bounded; the helper returns email verification as an explicit boolean rather than assuming an email address is verified.
+Install the authentication extra with `python -m pip install -e ".[auth]"`. The
+provider-neutral `rankbridge.oidc.verify_id_token` helper validates RS256 ID
+tokens using a configured issuer, audience and trusted JWKS URL. It checks
+signature, issuer, audience, expiry, issued-at time, subject, nonce, and the
+authorized-party claim when multiple audiences are present. Tokens and login
+nonces are size/strength bounded; the helper returns email verification as an
+explicit boolean rather than assuming an email address is verified.
 
-This is **not a complete login system**. It does not implement authorization redirects, code exchange, state/nonce persistence, browser sessions, CSRF protection, logout, invitations or user provisioning. A production integration must use a vetted OIDC authorization-code flow with PKCE, one-time state and nonce, secure HttpOnly/SameSite cookies, session rotation, CSRF defenses, issuer allowlisting and deployment-level HTTPS. The JWKS URL must be trusted operator configuration and must never be taken from an unverified token.
+This is **not a complete login system**. It does not implement authorization
+redirects, code exchange, state/nonce persistence, browser sessions, CSRF
+protection, logout, invitations or user provisioning. A production integration
+must use a vetted OIDC authorization-code flow with PKCE, one-time state and
+nonce, secure HttpOnly/SameSite cookies, session rotation, CSRF defenses, issuer
+allowlisting and deployment-level HTTPS. The JWKS URL must be trusted operator
+configuration and must never be taken from an unverified token.
+
 
 ## Search visibility imports (API)
 
-The API and dashboard can import a Google Search Console performance CSV export into the authenticated workspace. In the dashboard, use the **Search visibility** panel to select a CSV file (up to 1 MB) and review saved snapshots. The API endpoints are:
+The API and dashboard can import a Google Search Console performance CSV export into the
+authenticated workspace. In the dashboard, use the **Search visibility** panel
+to select a CSV file (up to 1 MB) and review saved snapshots. The API endpoints are:
 
-- `POST /v1/visibility/import` with JSON fields `csv_text` and optional `source_name` (maximum CSV payload: 1 MB).
+- `POST /v1/visibility/import` with JSON fields `csv_text` and optional
+  `source_name` (maximum CSV payload: 1 MB).
 - `GET /v1/visibility` lists saved imports with pagination.
 - `GET /v1/visibility/{import_id}` retrieves one saved snapshot.
 
-Imports are stored with their organization ID and are isolated between tenants. The API validates and aggregates observed clicks, impressions, CTR and impression-weighted average position. Manual CSV import is available alongside an optional Google OAuth connection. The connection uses the Search Console read-only scope, PKCE and encrypted refresh-token storage. The current OAuth milestone lists accessible properties; automatic query/page/date synchronization is the next integration step. Imported Search Console metrics remain separate from RankBridge's heuristic audit score.
+Imports are stored with their organization ID and are isolated between tenants.
+The API validates and aggregates observed clicks, impressions, CTR and
+impression-weighted average position. Manual CSV import is available alongside an optional Google OAuth connection.
+The connection uses the Search Console read-only scope, PKCE and encrypted
+refresh-token storage. The current OAuth milestone lists accessible properties;
+automatic query/page/date synchronization is the next integration step. Imported
+Search Console metrics remain separate from RankBridge's heuristic audit score.
+
 
 ## Google Search Console connection (optional, self-hosted)
 
@@ -285,57 +318,358 @@ Install the authentication extra:
 python -m pip install -e ".[auth]"
 ```
 
-Create an OAuth 2.0 Web application in Google Cloud, enable the Search Console API, and register the exact HTTPS callback URI in your provider settings. Store credentials only in environment variables or a secret manager; never commit them.
+Create an OAuth 2.0 Web application in Google Cloud, enable the Search Console
+API, and register the exact HTTPS callback URI:
 
-## Search visibility integrations
+`https://YOUR-HOST/integrations/google-search-console/callback`
 
-The Google Search Console and Bing Webmaster integrations are read-only. They retrieve verified account properties and performance observations; they do not change provider settings or website content.
+Configure the following server-side environment variables:
 
-## Durable audit worker
+```powershell
+$env:RANKBRIDGE_GSC_CLIENT_ID = "your-google-oauth-client-id"
+$env:RANKBRIDGE_GSC_CLIENT_SECRET = "your-google-oauth-client-secret"
+$env:RANKBRIDGE_GSC_REDIRECT_URI = "https://YOUR-HOST/integrations/google-search-console/callback"
+$env:RANKBRIDGE_TOKEN_ENCRYPTION_KEY = "BASE64URL_ENCODED_32_BYTE_KEY"
+```
 
-The API persists queued audits in SQLite and a dedicated worker claims and executes them. SQLite write transactions prevent two workers from claiming the same job. Worker leases allow an expired job to be recovered after a process crash; failed attempts are retried up to three times before the audit is marked failed.
+Generate the encryption key once with Python:
 
-Docker Compose starts both `rankbridge` and `rankbridge-worker` against the same persistent volume. For local development, start `rankbridge-api` first, then run `rankbridge-worker` in a second terminal (both inherit the same `RANKBRIDGE_DATABASE_PATH`). This is a single-node SQLite queue, not a horizontally scalable multi-host queue; use a managed queue/database architecture before running multiple worker hosts.
+```powershell
+python -c "import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
+```
+
+Keep the key in a deployment secret manager and back it up securely. Losing it
+makes stored Google refresh tokens unreadable. Never commit OAuth secrets or
+the encryption key. Connect while signed in at
+`/integrations/google-search-console/connect`. The callback is bound to the
+signed-in user and organization, uses one-time state and PKCE, and stores only
+an AES-256-GCM-encrypted refresh token. The property endpoint is
+`GET /v1/integrations/google-search-console/properties`; it reports the Google
+permission level and explicitly marks owner-level properties. Trigger a bounded
+query or page snapshot with
+`POST /v1/integrations/google-search-console/sync` using JSON fields
+`site_url`, `start_date`, `end_date`, optional `dimension` (`query` or
+`page`) and optional `row_limit` (maximum 25,000). Sync requires owner-level
+access to the exact selected property, accepts date ranges up to 400 days, and
+stores tenant-scoped snapshots. Read history with
+`GET /v1/integrations/google-search-console/syncs`. Disconnect with
+`DELETE /v1/integrations/google-search-console`; this revokes the Google
+refresh token first and then removes the local encrypted credential. If Google
+is unreachable, local disconnection still completes and the API returns
+`provider_revocation: not_confirmed` so the operator can revoke access from
+the Google account security page. Disconnecting also pauses all schedules for
+that workspace.
+
+Create or update an automatic refresh with
+`POST /v1/integrations/google-search-console/schedules` and JSON fields
+`site_url`, optional `dimension` (`query` or `page`), `row_limit`
+(maximum 25,000), `lookback_days` (7–90) and `frequency_hours` (6–168).
+List schedules with `GET .../schedules`; pause/resume with
+`POST .../schedules/{schedule_id}/pause` or `/resume`; delete with
+`DELETE .../schedules/{schedule_id}`. The dedicated worker checks due schedules on its polling loop, processes one
+per pass and rechecks owner permissions before each sync. Long-running audits
+may delay a scheduled sync. Scheduled windows end three days before the run
+date. Each workspace is limited to five active schedules by default; set
+`RANKBRIDGE_TENANT_MAX_GSC_SCHEDULES` to change the cap.
+
+This integration is read-only and self-hosted. It does not modify Search
+Console settings or website content. Configure HTTPS and secure cookies before
+using it outside local development. Google OAuth consent-screen verification,
+provider quotas and independent security review remain deployment/operator
+responsibilities.
+
+
+The dashboard exposes the optional Google Search Console connection,
+on-demand sync, comparisons and automatic refresh schedules for browser-session
+users. Connect Google, choose an owner-level property, select a date range and
+query/page dimension, then review saved snapshots. Create a schedule to keep
+history refreshed automatically; schedules can be paused, resumed or deleted.
+API-key-only sessions retain CSV import but do not display Google OAuth controls.
+
+
+Compare a selected date range with the immediately preceding equal-length
+period using `POST /v1/integrations/google-search-console/compare` with the
+same request fields as a sync. The comparison returns current/previous totals
+and query/page-level deltas for clicks, impressions, CTR (percentage points)
+and average position. A negative average-position delta indicates improvement.
+Each period is limited to 200 days; comparison is read-only and does not change
+the stored sync snapshots.
+
+
+Period comparisons also return `review_signals`: conservative, threshold-based
+prompts for large impressions/clicks declines, CTR deterioration, worsening
+average position, disappeared dimensions and newly visible dimensions. Decline
+signals require minimum prior volume (100 impressions or 10 clicks). They are
+not proof of cause, and they are not ranking predictions.
+
+## AI-assisted audit analysis (API and dashboard)
+
+The dashboard offers an explicit **Analyze this audit with AI** action after an
+audit completes. Clicking it sends a bounded set of existing findings (up to 80,
+with truncated detail/recommendation text) to the server-configured
+OpenAI-compatible provider. The provider key remains server-side. The result is
+stored per audit and organization and can be retrieved with
+`GET /v1/audits/{audit_id}/ai-analysis`; request a new analysis with
+`POST /v1/audits/{audit_id}/analyze-ai`.
+
+Configure `RANKBRIDGE_AI_API_KEY` and `RANKBRIDGE_AI_MODEL` on the server.
+This is optional: deterministic audits still work without an AI provider.
+Analysis is advisory, references only finding codes present in the report, and
+does not apply changes. Review the provider's data handling before sending
+confidential website information.
+
+
+## Human-reviewed remediation workflow
+
+For a completed audit, the dashboard can load a vetted remediation plan with
+`GET /v1/audits/{audit_id}/fix-plan`. Review each proposal and record an
+`approved`, `rejected` or `pending` decision with
+`POST /v1/audits/{audit_id}/fix-decisions`. Decisions are tenant-scoped and
+written to the activity log. Approving a proposal only records permission for
+future implementation; it does not change a website, CMS, file or metadata.
+
+
+## Read-only WordPress connection (optional)
+
+The dashboard can connect a WordPress site using a WordPress Application
+Password. By default, create a dedicated low-permission WordPress user (ideally
+a custom read-only role) and generate an Application Password from that user's
+profile. A separate, explicit restricted write mode is documented below.
+Configure the server-side `RANKBRIDGE_TOKEN_ENCRYPTION_KEY` using the same
+32-byte URL-safe base64 key described in the Google Search Console setup.
+
+Connect from the dashboard with the HTTPS site root, WordPress username and
+Application Password. RankBridge verifies the account through
+`/wp-json/wp/v2/users/me`, encrypts the Application Password with AES-256-GCM,
+and lists only published posts/pages using GET requests in the default mode.
+The dashboard reports the connected user's roles and capabilities.
+
+Disconnecting removes the encrypted credential from RankBridge. For provider
+revocation, manually delete the Application Password in WordPress under the
+connected user's Profile → Application Passwords. In default read-only mode, accounts with content or site write capabilities
+are rejected and their credentials are not stored. Use a dedicated subscriber
+or custom read-only role. Production hosts
+must also enforce outbound network restrictions to mitigate DNS rebinding.
+
+
+## Self-hosted Docker deployment
+
+Docker Compose is the recommended self-hosted deployment path. The image runs
+as a non-root user, stores SQLite data in a named persistent volume, exposes a
+health check, and binds the published port to localhost by default.
+
+1. Copy `.env.example` to `.env`.
+2. Generate a random `RANKBRIDGE_API_KEY` and a URL-safe base64 32-byte
+   `RANKBRIDGE_TOKEN_ENCRYPTION_KEY` using the Python commands shown in the
+   environment file. Keep `.env` private; it is git-ignored.
+3. Set OIDC/Google/AI variables only for the integrations you enable.
+4. Run:
+
+```powershell
+docker compose up --build -d
+docker compose ps
+curl http://127.0.0.1:8000/health
+```
+
+Open `/dashboard` through an HTTPS reverse proxy. The Compose port is bound
+to `127.0.0.1` so it is not directly exposed to the public network. Keep
+`RANKBRIDGE_COOKIE_SECURE=true` behind HTTPS. For isolated localhost-only
+testing over plain HTTP, set it to `false` temporarily and never expose that
+configuration publicly.
+
+The named `rankbridge-data` volume persists the SQLite database. Back it up
+regularly and back up the token-encryption key separately: losing that key
+makes encrypted integration credentials unreadable. Container deployment is
+self-hosted single-node operation, not a managed SaaS service; production
+deployments still need TLS, firewall/egress policy, monitoring, restore drills,
+secret management and security review.
+
+
+## WordPress AI metadata drafts (preview only)
+
+After opening a completed audit report, select a published WordPress post and
+choose **Draft SEO metadata with AI**. RankBridge sends the selected post's
+bounded plain-text content and findings for that exact URL to the configured AI
+provider, then stores a proposed title and excerpt in RankBridge. The draft
+shows current/proposed text, rationale, evidence codes and limitations.
+
+Drafts can be approved or rejected, but approval only records a human decision.
+No WordPress content is updated or published. The AI provider key remains
+server-side. Review the provider's data handling before sending private content.
+
+
+## Restricted WordPress writes and rollback
+
+The WordPress connect form is read-only by default. An operator can explicitly
+opt into restricted write mode only with a custom role that has
+`edit_posts` and `edit_published_posts`, but does not have publish, edit-other,
+delete, page-edit, upload or site-administration capabilities. Administrator accounts are
+rejected. The exact WordPress hostname must also be verified for the project via
+RankBridge's HTTPS file challenge before an approved draft can be applied.
+
+A draft must first be approved, then a user must separately confirm the
+per-action **Apply** operation. RankBridge updates only the post title and
+excerpt. Before writing, it re-reads the post and rejects stale drafts. After
+writing, it re-reads and verifies the result. If verification fails, automatic
+retries are blocked and the execution is marked for manual reconciliation.
+
+RankBridge serializes its own apply/rollback operations with a per-post database
+lock. Both apply and rollback require the exact-host staging allowlist. If an
+operation's result is uncertain, the lock blocks further writes until an
+operator has inspected the live post and explicitly resolves it through
+`POST /v1/integrations/wordpress/posts/{post_id}/resolve-lock` with a review
+comment. A crashed operation with an unresolved execution is also converted to
+a manual-reconciliation lock after its lease expires.
+
+A verified apply stores the before/after snapshot. A separately confirmed
+rollback restores the previous title/excerpt only if the post still matches
+RankBridge's applied version; newer editor changes cause rollback to be blocked.
+Write mode is restricted to posts authored by the connected WordPress user.
+WordPress does not provide an atomic compare-and-swap for these fields, so
+concurrent editor changes during the final read/write window remain a residual
+race; use this only with a dedicated account and maintenance discipline.
+Content/body, status, metadata plugins and page records are not modified.
+
+
+### WordPress draft comparison
+
+WordPress AI drafts are displayed in a side-by-side review: the current
+published title and excerpt appear beside the proposed RankBridge values.
+Review the full text, rationale and evidence before recording an approval.
+The comparison is a review aid, not a character-level diff. Applying a draft
+still requires the separate explicit confirmation and restricted WordPress
+write mode described above.
+
+## Idempotent audit submissions
+
+The audit creation endpoint accepts an optional `Idempotency-Key` request
+header (1–128 visible ASCII characters). Within the authenticated tenant or
+user scope, retrying the same key with the same project and crawl options
+returns the original audit instead of creating another queue entry. Reusing
+that key with a different project or payload returns HTTP 409. Keys are stored
+as SHA-256 hashes; records are removed automatically when their audit is
+deleted. Requests without the header retain the existing behavior.
+
+## Durable audit queue and worker
+
+Audit requests are persisted to the SQLite `audit_queue` table with their
+crawl options before the API returns. The API may opportunistically process a
+queued job after the response, while the dedicated `rankbridge-worker`
+service continuously polls the same queue. SQLite write transactions prevent
+two workers from claiming the same job. Worker leases allow an expired job to
+be recovered after a process crash; failed attempts are retried up to three
+times before the audit is marked failed.
+
+Docker Compose starts both `rankbridge` and `rankbridge-worker` against the
+same persistent volume. For local development, start `rankbridge-api` first, then run
+`rankbridge-worker` in a second terminal (both inherit the same
+`RANKBRIDGE_DATABASE_PATH`). This is a single-node SQLite queue,
+not a horizontally scalable multi-host queue; use a managed queue/database
+architecture before running multiple worker hosts.
 
 ## Bing Webmaster Tools (read-only)
 
-Bing Webmaster can be connected with OAuth using the `Webmaster.read` scope. Register an OAuth client in Bing Webmaster Tools and configure `RANKBRIDGE_BING_CLIENT_ID`, `RANKBRIDGE_BING_CLIENT_SECRET` and the exact HTTPS callback URI in `RANKBRIDGE_BING_REDIRECT_URI`. The shared `RANKBRIDGE_TOKEN_ENCRYPTION_KEY` encrypts the refresh token at rest.
+Bing Webmaster can be connected with OAuth using the `Webmaster.read` scope.
+Register an OAuth client in Bing Webmaster Tools and configure
+`RANKBRIDGE_BING_CLIENT_ID`, `RANKBRIDGE_BING_CLIENT_SECRET` and the exact
+HTTPS callback URI in `RANKBRIDGE_BING_REDIRECT_URI`. The shared
+`RANKBRIDGE_TOKEN_ENCRYPTION_KEY` encrypts the refresh token at rest.
 
-The dashboard lists sites available to the connected Bing account and can manually sync daily clicks and impressions for a selected site. The report derives CTR from those totals; it does not claim average position or keyword rankings. The sync window defaults to the last 28 complete days ending three days before the run date. Snapshots are tenant-scoped and appear in history. Automatic refresh can be configured from 6 hours to 7 days with a 7–90 day lookback; the dedicated worker checks due schedules on its polling loop and processes one per pass; long-running audits may delay a scheduled sync. Workspaces can have five active schedules by default, configurable with `RANKBRIDGE_TENANT_MAX_BING_SCHEDULES`. Disconnecting Bing pauses its schedules. This integration is read-only: it does not submit URLs, change site settings or modify website content. Disconnect removes the local token; revoke the application separately from Bing account settings if required.
+The dashboard lists sites available to the connected Bing account and can
+manually sync daily clicks and impressions for a selected site. The report
+derives CTR from those totals; it does not claim average position or keyword
+rankings. The sync window defaults to the last 28 complete days ending three
+days before the run date. Snapshots are tenant-scoped and appear in history. Automatic refresh can be
+configured from 6 hours to 7 days with a 7–90 day lookback; the dedicated worker
+checks due schedules on its polling loop and processes one per pass; long-running audits may delay a scheduled sync. Workspaces can
+have five active schedules by default, configurable with
+`RANKBRIDGE_TENANT_MAX_BING_SCHEDULES`. Disconnecting Bing pauses its schedules.
+This integration is read-only: it does not submit URLs, change site settings
+or modify website content. Disconnect removes the local token; revoke the
+application separately from Bing account settings if required.
 
-The implementation uses Bing's JSON/HTTP API with OAuth bearer tokens, not the legacy SOAP or POX protocols. Query/page-level analytics remain future work.
+The implementation uses Bing's JSON/HTTP API with OAuth bearer tokens, not
+the legacy SOAP or POX protocols. Query/page-level analytics remain future work.
 
 ## Project domain ownership verification
 
-Project owners can verify the exact project hostname using either an HTTPS file challenge or a DNS TXT challenge. HTTPS file verification uses a path under `/.well-known/rankbridge-verification/`; DNS verification uses the TXT record name `_rankbridge-verification.<hostname>`. Publish the one-time token as the exact file contents or TXT value, then call the verify endpoint. Challenges expire after 24 hours, and creating a new challenge invalidates older pending challenges. Tokens are stored only as SHA-256 hashes and are returned only when first created. HTTPS requests do not follow redirects, require a public HTTPS host and limit the response body to 512 bytes. DNS verification may require time for propagation. Both methods prove control of that hostname at verification time; they do not prove search-engine ownership or guarantee future control.
+Project owners can verify the exact project hostname using either an HTTPS
+file challenge or a DNS TXT challenge. HTTPS file verification uses a path
+under `/.well-known/rankbridge-verification/`; DNS verification uses the TXT
+record name `_rankbridge-verification.<hostname>`. Publish the one-time token
+as the exact file contents or TXT value, then call the verify endpoint.
+Challenges expire after 24 hours, and creating a new challenge invalidates
+older pending challenges. Tokens are stored only as SHA-256 hashes and are
+returned only when first created. HTTPS requests do not follow redirects,
+require a public HTTPS host and limit the response body to 512 bytes. DNS
+verification may require time for propagation. Both methods prove control of
+that hostname at verification time; they do not prove search-engine ownership
+or guarantee future control.
 
 ## Scheduled Google Search Console refresh
 
-When Google Search Console is connected, a browser user can create an automatic refresh schedule from the dashboard. Choose an owner-level property, query or page dimension, a 7–90 day lookback window, and a frequency from 6 hours to 7 days. The worker checks due schedules on its polling loop and processes one per pass; long-running audits may delay a scheduled sync. Each workspace can have five active schedules by default; operators can change this cap with `RANKBRIDGE_TENANT_MAX_GSC_SCHEDULES`. Each snapshot uses final Search Analytics data ending three days before the run date to avoid relying on the freshest provisional days.
+When Google Search Console is connected, a browser user can create an automatic
+refresh schedule from the dashboard. Choose an owner-level property, query or
+page dimension, a 7–90 day lookback window, and a frequency from 6 hours to
+7 days. The worker checks due schedules on its polling loop and processes one per
+pass; long-running audits may delay a scheduled sync. Each workspace can have five active schedules by default; operators
+can change this cap with `RANKBRIDGE_TENANT_MAX_GSC_SCHEDULES`. Each snapshot uses final Search Analytics data ending three days
+before the run date to avoid relying on the freshest provisional days.
 
-Schedules are tenant-scoped, can be paused, resumed or deleted, and are automatically paused when the Google connection is disconnected. The worker rechecks owner-level property access on every run; failed runs store a safe error message and retry after an hour. The dedicated worker must be running for scheduled refreshes to execute. The integration requests the read-only Search Console scope and consumes Google's API quota.
+Schedules are tenant-scoped, can be paused, resumed or deleted, and are
+automatically paused when the Google connection is disconnected. The worker
+rechecks owner-level property access on every run; failed runs store a safe
+error message and retry after an hour. The dedicated worker must be running
+for scheduled refreshes to execute. The integration requests the read-only
+Search Console scope and consumes Google's API quota.
 
 ## Historical data retention
 
-The dedicated worker can prune old audit history and tenant activity events. Automatic pruning is **disabled by default**; set these operator-controlled environment variables to opt in:
+The dedicated worker can prune old audit history and tenant activity events.
+Automatic pruning is **disabled by default**; set these operator-controlled
+environment variables to opt in:
 
-- `RANKBRIDGE_AUDIT_RETENTION_DAYS`: age threshold for completed/failed audits (for example, `90`). A value of `0` disables audit pruning.
-- `RANKBRIDGE_ACTIVITY_RETENTION_DAYS`: age threshold for tenant activity events (for example, `365`). A value of `0` disables event pruning.
-- `RANKBRIDGE_RETENTION_BATCH_SIZE`: maximum rows per table per daily cleanup pass (default `500`, maximum `5000`).
+- `RANKBRIDGE_AUDIT_RETENTION_DAYS`: age threshold for completed/failed audits
+  (for example, `90`). A value of `0` disables audit pruning.
+- `RANKBRIDGE_ACTIVITY_RETENTION_DAYS`: age threshold for tenant activity
+  events (for example, `365`). A value of `0` disables event pruning.
+- `RANKBRIDGE_RETENTION_BATCH_SIZE`: maximum rows per table per daily cleanup
+  pass (default `500`, maximum `5000`).
 
-Only terminal audits are eligible. Queued/running audits, projects, and audits referenced by WordPress drafts are retained; keeping those audits also preserves the review context for CMS updates and rollback records. Deleting an eligible audit cascades to its queue/progress snapshot, AI analysis and fix decisions. Activity events are pruned independently. Cleanup runs about once per day when the dedicated worker is running. Back up the SQLite volume before enabling automatic deletion; retention is an irreversible storage policy, not an archive.
+Only terminal audits are eligible. Queued/running audits, projects, and audits
+referenced by WordPress drafts are retained; keeping those audits also preserves
+the review context for CMS updates and rollback records. Deleting an eligible
+audit cascades to its queue/progress snapshot, AI analysis and fix decisions.
+Activity events are pruned independently. Cleanup runs about once per day when
+the dedicated worker is running. Back up the SQLite volume before enabling
+automatic deletion; retention is an irreversible storage policy, not an archive.
 
 ## Tenant audit limits
 
 The self-hosted API applies independent safety limits:
 
-- `RANKBRIDGE_GLOBAL_MAX_ACTIVE_AUDITS` caps queued/running audits across the whole instance (default 20).
-- `RANKBRIDGE_TENANT_MAX_ACTIVE_AUDITS` caps queued/running audits in one workspace (default 3).
-- `RANKBRIDGE_TENANT_MAX_CONCURRENT_AUDITS` limits simultaneously running audits per workspace (default 1); the worker skips a busy workspace and can continue with another tenant's queued work.
-- `RANKBRIDGE_TENANT_MONTHLY_PAGE_BUDGET` caps requested crawl pages over a rolling 30-day window per workspace (default 1,000). It sums each audit's requested `max_pages`, not actual pages crawled. Set it to `0` to disable this quota.
+- `RANKBRIDGE_GLOBAL_MAX_ACTIVE_AUDITS` caps queued/running audits across the
+  whole instance (default 20).
+- `RANKBRIDGE_TENANT_MAX_ACTIVE_AUDITS` caps queued/running audits in one
+  workspace (default 3).
+- `RANKBRIDGE_TENANT_MAX_CONCURRENT_AUDITS` limits simultaneously running
+  audits per workspace (default 1); the worker skips a busy workspace and can
+  continue with another tenant's queued work.
+- `RANKBRIDGE_TENANT_MONTHLY_PAGE_BUDGET` caps requested crawl pages over a
+  rolling 30-day window per workspace (default 1,000). It sums each audit's
+  requested `max_pages`, not actual pages crawled. Set it to `0` to disable
+  this quota.
 
-These are conservative self-hosted guardrails, not billing metering. The global cap protects the host; tenant caps prevent one workspace from monopolizing queue capacity.
+These are conservative self-hosted guardrails, not billing metering. The global
+cap protects the host; tenant caps prevent one workspace from monopolizing
+queue capacity.
+
 
 ## Audit cancellation
 
-Workspace members with `audits:write` can cancel queued or running audits from project audit history or via `POST /v1/audits/{audit_id}/cancel`. Queued jobs are removed immediately. Running crawls move to `cancelling` and are marked `cancelled` when the worker reaches its completion/error boundary; the current crawler is not forcibly interrupted mid-request. Cancellation is tenant-scoped and recorded in the activity log.
+Workspace members with `audits:write` can cancel queued or running audits
+from project audit history or via `POST /v1/audits/{audit_id}/cancel`.
+Queued jobs are removed immediately. Running crawls move to `cancelling` and
+are marked `cancelled` when the worker reaches its completion/error boundary;
+the current crawler is not forcibly interrupted mid-request. Cancellation is
+tenant-scoped and recorded in the activity log.
