@@ -12,7 +12,7 @@ COPY pyproject.toml README.md LICENSE ./
 COPY rankbridge ./rankbridge
 COPY scripts ./scripts
 
-RUN python -m pip install --no-cache-dir ".[auth,mcp]" \
+RUN python -m pip install --no-cache-dir ".[auth,mcp,cloud]" \
     && useradd --create-home --uid 10001 rankbridge \
     && mkdir -p /data \
     && chown -R rankbridge:rankbridge /app /data
