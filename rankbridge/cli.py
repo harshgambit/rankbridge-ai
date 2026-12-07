@@ -14,6 +14,7 @@ from .models import AuditReport
 from .visibility import import_visibility_csv
 from .ai_analysis import analyze_report_with_ai
 from .tenancy import create_organization, create_tenant_api_key, initialize_tenant_schema, revoke_tenant_api_key
+from .db_backup import backup_database, check_database, restore_database
 
 app = typer.Typer(help="Audit a website for technical SEO and answer-readiness signals.")
 console = Console()
@@ -190,6 +191,76 @@ def tenant_key_revoke(
     if not revoked:
         raise typer.BadParameter("Active API key not found for that organization.")
     console.print(f"Revoked tenant API key {key_id}.")
+
+
+@app.command("db-backup")
+def db_backup(
+    output_file: Path = typer.Option(
+        Path("rankbridge-backup.sqlite3"),
+        "--output",
+        help="Destination for the consistent SQLite backup.",
+    ),
+    database: Path | None = typer.Option(
+        None,
+        "--database",
+        help="Source database; defaults to RANKBRIDGE_DATABASE_PATH or rankbridge.sqlite3.",
+    ),
+    overwrite: bool = typer.Option(
+        False,
+        "--overwrite",
+        help="Replace an existing backup file.",
+    ),
+):
+    """Create a consistent online SQLite backup with private file permissions."""
+    source = database or Path(os.getenv("RANKBRIDGE_DATABASE_PATH", "rankbridge.sqlite3"))
+    try:
+        destination = backup_database(source, output_file, overwrite=overwrite)
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    console.print(f"Verified SQLite backup created: {destination}")
+    console.print("Keep this file encrypted and outside public/shared directories.")
+
+
+@app.command("db-restore")
+def db_restore(
+    backup_file: Path = typer.Argument(..., exists=True, readable=True),
+    database: Path | None = typer.Option(
+        None,
+        "--database",
+        help="Restore target; defaults to RANKBRIDGE_DATABASE_PATH or rankbridge.sqlite3.",
+    ),
+    overwrite: bool = typer.Option(
+        False,
+        "--overwrite",
+        help="Replace an existing database after verifying the backup.",
+    ),
+):
+    """Restore a verified SQLite backup; stop API and worker processes first."""
+    target = database or Path(os.getenv("RANKBRIDGE_DATABASE_PATH", "rankbridge.sqlite3"))
+    try:
+        destination = restore_database(backup_file, target, overwrite=overwrite)
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    console.print(f"Verified SQLite backup restored to: {destination}")
+    console.print("Restart the API and worker only after checking the restored deployment.")
+
+
+@app.command("db-check")
+def db_check(
+    database: Path | None = typer.Option(
+        None,
+        "--database",
+        help="Database to check; defaults to RANKBRIDGE_DATABASE_PATH or rankbridge.sqlite3.",
+    ),
+):
+    """Run SQLite integrity_check without modifying the database."""
+    path = database or Path(os.getenv("RANKBRIDGE_DATABASE_PATH", "rankbridge.sqlite3"))
+    try:
+        result = check_database(path)
+    except (OSError, sqlite3.Error) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    console.print(f"Database integrity: [bold green]{result['integrity']}[/bold green]")
+    console.print(f"Tables: {result['table_count']}")
 
 
 if __name__ == "__main__":
