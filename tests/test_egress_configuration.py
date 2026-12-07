@@ -4,6 +4,7 @@ from rankbridge.egress import validate_application_egress_configuration
 
 
 PROXY = "http://egress-proxy:3128"
+LOOPBACK_BYPASS = "localhost,127.0.0.1,::1"
 
 
 def clear_proxy_environment(monkeypatch):
@@ -14,6 +15,8 @@ def clear_proxy_environment(monkeypatch):
         "HTTPS_PROXY",
         "http_proxy",
         "https_proxy",
+        "NO_PROXY",
+        "no_proxy",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -23,6 +26,8 @@ def configure_valid_proxy(monkeypatch):
     monkeypatch.setenv("RANKBRIDGE_EGRESS_PROXY", PROXY)
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
         monkeypatch.setenv(name, PROXY)
+    monkeypatch.setenv("NO_PROXY", LOOPBACK_BYPASS)
+    monkeypatch.setenv("no_proxy", LOOPBACK_BYPASS)
 
 
 def test_proxy_configuration_is_optional_for_local_development(monkeypatch):
@@ -57,6 +62,14 @@ def test_required_proxy_rejects_invalid_proxy_urls(monkeypatch, proxy):
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
         monkeypatch.setenv(name, proxy)
     with pytest.raises(RuntimeError, match="valid absolute HTTP"):
+        validate_application_egress_configuration()
+
+
+@pytest.mark.parametrize("name", ["NO_PROXY", "no_proxy"])
+def test_required_proxy_rejects_non_loopback_bypass_entries(monkeypatch, name):
+    configure_valid_proxy(monkeypatch)
+    monkeypatch.setenv(name, "localhost,127.0.0.1,::1,egress-proxy")
+    with pytest.raises(RuntimeError, match=name):
         validate_application_egress_configuration()
 
 
