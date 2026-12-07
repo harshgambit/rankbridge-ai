@@ -16,8 +16,8 @@ services:
       HTTPS_PROXY: http://egress-proxy:3128
       http_proxy: http://egress-proxy:3128
       https_proxy: http://egress-proxy:3128
-      NO_PROXY: localhost,127.0.0.1,::1,rankbridge,rankbridge-worker,egress-proxy,api-gateway
-      no_proxy: localhost,127.0.0.1,::1,rankbridge,rankbridge-worker,egress-proxy,api-gateway
+      NO_PROXY: localhost,127.0.0.1,::1
+      no_proxy: localhost,127.0.0.1,::1
     dns:
       - 172.31.250.2
     volumes:
@@ -96,6 +96,12 @@ services:
       RANKBRIDGE_TENANT_MAX_CONCURRENT_AUDITS: 1
       RANKBRIDGE_EGRESS_PROXY: http://egress-proxy:3128
       RANKBRIDGE_REQUIRE_EGRESS_PROXY: "true"
+      HTTP_PROXY: http://egress-proxy:3128
+      HTTPS_PROXY: http://egress-proxy:3128
+      http_proxy: http://egress-proxy:3128
+      https_proxy: http://egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1,::1
+      no_proxy: localhost,127.0.0.1,::1
     dns:
       - 172.31.250.2
     volumes:

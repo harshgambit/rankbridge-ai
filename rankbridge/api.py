@@ -418,6 +418,8 @@ def _initialize_database(db_path: str) -> None:
 
 
 def create_app(*, api_key: str | None = None, database_path: str | None = None) -> FastAPI:
+    from .egress import validate_application_egress_configuration
+    validate_application_egress_configuration()
     configured_key = api_key if api_key is not None else os.getenv("RANKBRIDGE_API_KEY")
     if configured_key is not None and len(configured_key) < 24:
         raise RuntimeError("RANKBRIDGE_API_KEY must contain at least 24 characters.")
@@ -2872,6 +2874,8 @@ def _initialize_database(db_path: str) -> None:
 
 
 def create_app(*, api_key: str | None = None, database_path: str | None = None) -> FastAPI:
+    from .egress import validate_application_egress_configuration
+    validate_application_egress_configuration()
     configured_key = api_key if api_key is not None else os.getenv("RANKBRIDGE_API_KEY")
     if configured_key is not None and len(configured_key) < 24:
         raise RuntimeError("RANKBRIDGE_API_KEY must contain at least 24 characters.")
