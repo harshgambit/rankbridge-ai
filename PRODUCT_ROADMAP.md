@@ -99,7 +99,8 @@ remain required before public SaaS exposure.
 - [x] Isolate the Compose API and worker on an internal-only network; API HTTPX/urllib traffic, worker crawler traffic and scheduled Search Console/Bing syncs use Squid. Add a loopback-published Nginx ingress gateway on a no-masquerade bridge. CI verifies app direct egress is blocked, public HTTPS works through the proxy, and the gateway remains reachable without direct public egress.
 - [x] Add startup validation requiring matching HTTPX/urllib proxy variables when `RANKBRIDGE_REQUIRE_EGRESS_PROXY=true`; API and worker fail closed if any proxy variable is missing or mismatched.
 - [x] Validate configured AI and OIDC endpoint authorities: reject malformed URLs, credentials, fragments, loopback/private literal addresses and insecure schemes; allow plain-HTTP AI endpoints only for exact loopback hosts in local development.
-- [ ] Apply equivalent network policy to Kubernetes/other orchestration and add provider-specific destination allowlists for API integrations.
+- [x] Split Squid into a public-web crawler listener and a provider-only API listener; enforce built-in Google/Bing/Microsoft/OpenAI/Anthropic/Azure OpenAI/WordPress.com domains plus validated operator-configured hostnames. CI verifies allowed provider/custom domains and denies unrelated public domains from both API and worker.
+- [ ] Add dynamic per-workspace provider allowlists for hosted multi-tenant deployments and apply equivalent network policy to Kubernetes/other orchestration.
 - [x] Add CI coverage for loopback, link-local metadata, private/shared/reserved/documentation/multicast IPv4, loopback/link-local/private/documentation/multicast IPv6, and a synthetic hostname resolving to a private IP; run the matrix from both API and worker through Squid.
 - [ ] Validate time-varying DNS rebinding, IPv4/IPv6 and cloud-metadata protections in the production environment.
 - Observability, alerting, backups and disaster recovery.

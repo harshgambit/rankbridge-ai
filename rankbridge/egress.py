@@ -51,11 +51,27 @@ def validate_https_endpoint(value: str, *, name: str = "Endpoint") -> str:
     return value
 
 
-def validate_application_egress_configuration() -> None:
-    """Require HTTPX/urllib proxy settings when hosted egress is mandatory.
+def _validate_proxy_url(name: str, value: str) -> None:
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.path not in {"", "/"}
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise RuntimeError(
+            f"{name} must be a valid absolute HTTP(S) proxy URL when "
+            "RANKBRIDGE_REQUIRE_EGRESS_PROXY is enabled."
+        )
 
-    The crawler also passes its proxy explicitly. This guard covers other
-    application traffic, including OAuth, Search Console, Bing and WordPress.
+
+def validate_application_egress_configuration() -> None:
+    """Require crawler and HTTPX/urllib proxies when hosted egress is mandatory.
+
+    The crawler uses RANKBRIDGE_EGRESS_PROXY explicitly. Other application
+    traffic uses RANKBRIDGE_API_EGRESS_PROXY through HTTPX/urllib environment
+    variables; when the API proxy is omitted, the crawler proxy is reused.
     """
     required = os.getenv("RANKBRIDGE_REQUIRE_EGRESS_PROXY", "").strip().lower() in {
         "1",
@@ -65,28 +81,29 @@ def validate_application_egress_configuration() -> None:
     if not required:
         return
 
-    proxy = os.getenv("RANKBRIDGE_EGRESS_PROXY", "").strip()
-    parsed = urlsplit(proxy)
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not parsed.hostname
-        or parsed.path not in {"", "/"}
-        or parsed.query
-        or parsed.fragment
-    ):
+    crawler_proxy = os.getenv("RANKBRIDGE_EGRESS_PROXY", "").strip()
+    if not crawler_proxy:
         raise RuntimeError(
-            "RANKBRIDGE_REQUIRE_EGRESS_PROXY is enabled, but "
-            "RANKBRIDGE_EGRESS_PROXY is not a valid absolute HTTP(S) proxy URL."
+            "RANKBRIDGE_REQUIRE_EGRESS_PROXY is enabled, but RANKBRIDGE_EGRESS_PROXY is unset."
         )
+    _validate_proxy_url("RANKBRIDGE_EGRESS_PROXY", crawler_proxy)
+
+    api_proxy = os.getenv("RANKBRIDGE_API_EGRESS_PROXY", "").strip() or crawler_proxy
+    api_proxy_name = (
+        "RANKBRIDGE_API_EGRESS_PROXY"
+        if os.getenv("RANKBRIDGE_API_EGRESS_PROXY", "").strip()
+        else "RANKBRIDGE_EGRESS_PROXY"
+    )
+    _validate_proxy_url(api_proxy_name, api_proxy)
 
     missing = [
         name for name in _PROXY_ENV_VARS
-        if os.getenv(name, "").strip() != proxy
+        if os.getenv(name, "").strip() != api_proxy
     ]
     if missing:
         raise RuntimeError(
             "RANKBRIDGE_REQUIRE_EGRESS_PROXY is enabled; these environment "
-            f"variables must match RANKBRIDGE_EGRESS_PROXY: {', '.join(missing)}."
+            f"variables must match {api_proxy_name}: {', '.join(missing)}."
         )
 
     unsafe_bypasses = []

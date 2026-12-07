@@ -8,13 +8,13 @@ The Docker Compose deployment includes a Squid sidecar under `deploy/egress-prox
 
 Configured AI endpoints and OIDC issuer/JWKS/authorization/token/redirect URLs are parsed as absolute HTTPS endpoints with valid hostnames and ports. Userinfo, fragments, loopback and non-public literal IP addresses are rejected for OIDC. The AI adapter permits plain HTTP only for exact loopback hosts during local development; when proxy enforcement is enabled it requires a correctly configured proxy and a publicly resolving HTTPS endpoint. Hosted OIDC configuration also verifies that issuer, JWKS, authorization, token and redirect hosts resolve only to public IP addresses. The proxy remains the final DNS/IP enforcement boundary for every connection.
 
-The proxy alone bridges the app network to a separate outbound network. A DNS relay in the proxy container forwards app DNS queries through the proxy container's Docker-managed resolver.
+The proxy alone bridges the app network to a separate outbound network. It exposes two unpublished listeners: port 3128 for public website crawling, and port 3129 for application/provider integrations. The API listener permits only built-in Google, Bing, Microsoft login, OpenAI, Anthropic, Azure OpenAI and WordPress.com domains, plus operator-configured hostnames from `RANKBRIDGE_API_EGRESS_ALLOWED_HOSTS`. A DNS relay in the proxy container forwards app DNS queries through the proxy container's Docker-managed resolver.
 
 The API is not directly published from its isolated container. A small Nginx ingress gateway forwards the host's loopback-bound port to the API. Its separate bridge network has IP masquerading disabled, and CI verifies that the gateway cannot open a direct public TCP connection. The gateway runs read-only, without Linux capabilities, and with no-new-privileges. Neither the Squid listener nor DNS relay is published to the host.
 
 Squid permits HTTP/HTTPS and denies loopback, link-local, private, shared, documentation, multicast and reserved destination ranges. It uses the controlled DNS relay for destination resolution. CI checks the full IPv4/IPv6 destination-deny matrix and a synthetic hostname that resolves to a private address, alongside direct-egress blocking, successful proxied public HTTPS, private destination denial and API ingress reachability.
 
-**Important deployment boundary:** this is a tested reference Docker Compose topology, not a production security certification. The synthetic DNS test proves that a hostname resolving to a private address is denied; it does not replace a time-varying DNS-rebinding assessment in the target environment. Kubernetes and other deployment platforms must implement equivalent network policies: API/worker egress only to the proxy and DNS relay, plus a separately controlled ingress path. Provider-specific hostname allowlists, production DNS-rebinding tests, IPv4/IPv6 and cloud-metadata validation remain release gates.
+**Important deployment boundary:** this is a tested reference Docker Compose topology, not a production security certification. The synthetic DNS test proves that a hostname resolving to a private address is denied; it does not replace a time-varying DNS-rebinding assessment in the target environment. Kubernetes and other deployment platforms must implement equivalent network policies: API/worker egress only to the proxy and DNS relay, plus a separately controlled ingress path. Dynamic per-workspace SaaS allowlists, production DNS-rebinding tests, IPv4/IPv6 and cloud-metadata validation remain release gates.
 
 
 ## API and dashboard deployment
@@ -25,16 +25,17 @@ The self-hosted API requires a random `RANKBRIDGE_API_KEY` of at least 24 charac
 ## Controlled application egress
 
 - `RANKBRIDGE_EGRESS_PROXY`: HTTP(S) proxy URL used for crawler robots, sitemap and page requests.
+- `RANKBRIDGE_API_EGRESS_PROXY`: optional separate HTTP(S) proxy for API/worker integrations; when omitted, the application falls back to `RANKBRIDGE_EGRESS_PROXY`.
 - `RANKBRIDGE_REQUIRE_EGRESS_PROXY=true`: fail closed if no valid proxy URL or matching HTTPX/urllib proxy environment is configured.
-- Docker Compose builds the reference Squid/DNS relay from `deploy/egress-proxy`; API and worker use `http://egress-proxy:3128`.
-- API and worker set matching uppercase/lowercase HTTP(S) proxy variables so HTTPX and urllib integrations use Squid. `NO_PROXY` contains only loopback hosts; internal service names are not exempted from proxying.
+- Docker Compose builds the reference Squid/DNS relay from `deploy/egress-proxy`; crawler requests use `http://egress-proxy:3128`, while API and worker HTTPX/urllib integrations use the restricted `http://egress-proxy:3129` listener.
+- API and worker set matching uppercase/lowercase HTTP(S) proxy variables to `RANKBRIDGE_API_EGRESS_PROXY` so HTTPX and urllib integrations use the restricted Squid listener. `NO_PROXY` contains only loopback hosts; internal service names are not exempted from proxying.
 - API and worker validate required proxy settings at process startup. The worker's scheduled Search Console and Bing syncs therefore use the same controlled egress as crawler jobs.
 - AI endpoint configuration allows HTTP only for exact loopback hosts in local development; hosted proxy-required mode requires a publicly resolving HTTPS endpoint.
 - OIDC issuer, JWKS, authorization, token and redirect endpoints must be absolute HTTPS URLs with valid ports/hosts and no userinfo, fragments, loopback or non-public literal IPs.
 - API and worker are attached only to the internal `crawler-private` network. The Squid/DNS relay is the only service attached to both that network and the outbound `proxy-egress` network.
 - The relay listens on the private app network at `172.31.250.2:53` and forwards DNS through the proxy container's Docker-managed resolver. It includes a deterministic `rankbridge-rebind.invalid` test record resolving to a private address. DNS is not exposed to the host.
-- Squid resolves destinations through that relay, rejects non-public destination ranges and restricts destination ports to 80 and 443.
+- Squid resolves destinations through that relay, rejects non-public destination ranges and restricts destination ports to 80 and 443. The API listener additionally enforces a domain allowlist; operators must add custom OIDC, WordPress, AI-provider and domain-verification hosts to `RANKBRIDGE_API_EGRESS_ALLOWED_HOSTS` as comma-separated DNS names.
 - The Nginx ingress gateway is the only published application entry point. Its separate bridge network disables IP masquerading; CI verifies that it cannot establish a direct public TCP connection.
 - The proxy is not published to the host. Do not attach untrusted containers to either proxy network.
-- CI tests loopback, metadata, private, shared, documentation, multicast, reserved and IPv6 destinations plus the synthetic DNS-to-private case from both API and worker.
+- CI tests loopback, metadata, private, shared, documentation, multicast, reserved and IPv6 destinations plus the synthetic DNS-to-private case through the crawler listener. It also verifies that the API listener allows built-in/custom provider hosts and denies an unrelated public domain from both API and worker.
 - Non-Compose deployments must apply equivalent API/worker-to-proxy and DNS-relay network policy plus a separately controlled ingress path. Provider-specific destination allowlists and production DNS-rebinding/IPv6 validation remain required.
