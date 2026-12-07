@@ -70,8 +70,10 @@ def test_fresh_schema_initialization_is_complete_and_idempotent(tmp_path):
             "idx_audit_idempotency_created",
             "idx_audit_progress_events_audit_id",
             "idx_domain_verifications_project",
-            "idx_tenant_audit_events_org_created",
-            "idx_wordpress_post_locks_expires",
+            "idx_tenant_api_keys_org",
+            "idx_tenant_events_org_created",
+            "idx_api_rate_limits_window",
+            "idx_projects_organization",
         } <= indexes
         assert raw_db.execute("PRAGMA foreign_key_check").fetchall() == []
 
