@@ -29,7 +29,11 @@ services:
     build: ./deploy/egress-proxy
     image: rankbridge-egress-proxy:local
     restart: unless-stopped
-    # Deliberately no published ports: only Compose services can reach Squid.
+    # The proxy bridges the isolated worker network to the outbound network.
+    # Its listener is not published to the host.
+    networks:
+      - crawler-private
+      - proxy-egress
     healthcheck:
       test: ["CMD", "nc", "-z", "127.0.0.1", "3128"]
       interval: 10s
@@ -53,11 +57,20 @@ services:
       RANKBRIDGE_REQUIRE_EGRESS_PROXY: "true"
     volumes:
       - rankbridge-data:/data
+    networks:
+      - crawler-private
     depends_on:
       rankbridge:
         condition: service_healthy
       egress-proxy:
         condition: service_healthy
+
+networks:
+  # No default route: the worker can only reach the proxy on this network.
+  crawler-private:
+    internal: true
+  # Only the proxy is attached here and can open outbound connections.
+  proxy-egress: {}
 
 volumes:
   rankbridge-data:
