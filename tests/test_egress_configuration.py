@@ -58,3 +58,21 @@ def test_required_proxy_rejects_invalid_proxy_urls(monkeypatch, proxy):
         monkeypatch.setenv(name, proxy)
     with pytest.raises(RuntimeError, match="valid absolute HTTP"):
         validate_application_egress_configuration()
+
+
+def test_api_startup_fails_closed_when_proxy_environment_is_incomplete(monkeypatch, tmp_path):
+    import rankbridge.api as api
+
+    configure_valid_proxy(monkeypatch)
+    monkeypatch.delenv("HTTPS_PROXY")
+    with pytest.raises(RuntimeError, match="HTTPS_PROXY"):
+        api.create_app(database_path=str(tmp_path / "api.sqlite3"))
+
+
+def test_worker_startup_fails_closed_when_proxy_environment_is_incomplete(monkeypatch):
+    from rankbridge.worker import run_worker
+
+    configure_valid_proxy(monkeypatch)
+    monkeypatch.delenv("http_proxy")
+    with pytest.raises(RuntimeError, match="http_proxy"):
+        run_worker()
