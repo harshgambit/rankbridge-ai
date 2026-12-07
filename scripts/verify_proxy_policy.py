@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import socket
 import os
+import socket
 
 import httpx
 
@@ -11,25 +11,27 @@ import httpx
 PROXY = os.environ.get("RANKBRIDGE_EGRESS_PROXY", "http://egress-proxy:3128")
 EXPECTED_REBIND_IP = "172.31.250.2"
 
+# Every case uses an otherwise permitted web port so a 403 proves the
+# destination-address ACL (not the safe-port ACL) rejected the request.
 BLOCKED_DESTINATIONS = [
-    "http://127.0.0.1:8000/health",
+    "http://127.0.0.1:80/",
     "http://169.254.169.254/latest/meta-data/",
-    "http://10.0.0.1/",
-    "http://172.16.0.1/",
-    "http://192.168.0.1/",
-    "http://100.64.0.1/",
-    "http://192.0.2.1/",
-    "http://198.18.0.1/",
-    "http://203.0.113.1/",
-    "http://224.0.0.1/",
-    "http://240.0.0.1/",
-    "http://[::1]/",
-    "http://[fe80::1]/",
-    "http://[fc00::1]/",
-    "http://[2001:db8::1]/",
-    "http://[ff02::1]/",
-    "http://172.31.250.2:3128/",
-    "http://rankbridge-rebind.invalid/",
+    "http://10.0.0.1:80/",
+    "http://172.16.0.1:80/",
+    "http://192.168.0.1:80/",
+    "http://100.64.0.1:80/",
+    "http://192.0.2.1:80/",
+    "http://198.18.0.1:80/",
+    "http://203.0.113.1:80/",
+    "http://224.0.0.1:80/",
+    "http://240.0.0.1:80/",
+    "http://[::1]:80/",
+    "http://[fe80::1]:80/",
+    "http://[fc00::1]:80/",
+    "http://[2001:db8::1]:80/",
+    "http://[ff02::1]:80/",
+    "http://172.31.250.2:80/",
+    "http://rankbridge-rebind.invalid:80/",
 ]
 
 
