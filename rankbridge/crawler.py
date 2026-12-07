@@ -1,4 +1,5 @@
 import ipaddress
+import os
 import socket
 import xml.etree.ElementTree as ET
 from collections import deque
@@ -11,6 +12,28 @@ from urllib.robotparser import RobotFileParser
 AGENT = "RankBridgeAI/0.2 (+https://github.com/harshgambit/rankbridge-ai)"
 MAX_SITEMAP_BYTES = 2_000_000
 MAX_SITEMAP_URLS = 500
+
+
+def _egress_proxy_kwargs() -> dict[str, str]:
+    """Route crawler traffic through an operator-controlled egress policy proxy.
+
+    The proxy must enforce destination-IP checks after DNS resolution and on every
+    connection. This is the deployment boundary that protects against DNS rebinding.
+    """
+    proxy = os.environ.get("RANKBRIDGE_EGRESS_PROXY", "").strip()
+    required = os.environ.get("RANKBRIDGE_REQUIRE_EGRESS_PROXY", "").lower() in {
+        "1", "true", "yes",
+    }
+    if not proxy:
+        if required:
+            raise ValueError(
+                "Crawler egress proxy is required but RANKBRIDGE_EGRESS_PROXY is unset."
+            )
+        return {}
+    parsed = urlparse(proxy)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("RANKBRIDGE_EGRESS_PROXY must be an absolute HTTP(S) proxy URL.")
+    return {"proxy": proxy}
 
 
 def validate_public_url(url: str) -> str:
@@ -59,7 +82,7 @@ def discover_sitemap(base_url: str, timeout: float = 10.0) -> list[str]:
     sitemap_locations = [origin + "/sitemap.xml"]
     try:
         response = httpx.get(origin + "/robots.txt", timeout=timeout,
-                             headers={"User-Agent": AGENT}, follow_redirects=False)
+                             headers={"User-Agent": AGENT}, follow_redirects=False, **_egress_proxy_kwargs())
         if response.status_code == 200 and len(response.content) <= 256_000:
             for line in response.text.splitlines():
                 if line.lower().startswith("sitemap:"):
@@ -78,7 +101,7 @@ def discover_sitemap(base_url: str, timeout: float = 10.0) -> list[str]:
         try:
             validate_public_url(sitemap_url)
             with httpx.stream("GET", sitemap_url, timeout=timeout,
-                              headers={"User-Agent": AGENT}, follow_redirects=False) as response:
+                              headers={"User-Agent": AGENT}, follow_redirects=False, **_egress_proxy_kwargs()) as response:
                 if response.status_code != 200:
                     continue
                 payload = _read_limited(response, MAX_SITEMAP_BYTES)
@@ -125,7 +148,7 @@ class SiteCrawler:
         robots_status = "unavailable"
         try:
             with httpx.stream("GET", robots_url, timeout=self.timeout,
-                              headers={"User-Agent": AGENT}, follow_redirects=False) as rr:
+                              headers={"User-Agent": AGENT}, follow_redirects=False, **_egress_proxy_kwargs()) as rr:
                 if rr.status_code == 200:
                     robots_payload = _read_limited(rr, 256_000)
                     robots.parse(robots_payload.decode("utf-8", errors="replace").splitlines())
@@ -151,7 +174,7 @@ class SiteCrawler:
         seen, pages, notes, skipped = set(), [], [], 0
         self._emit_progress("crawling", 0, 0, min(self.max_pages, len(queue)))
         with httpx.Client(timeout=self.timeout, follow_redirects=False,
-                          headers={"User-Agent": AGENT}) as client:
+                          headers={"User-Agent": AGENT}, **_egress_proxy_kwargs()) as client:
             while queue and len(pages) < self.max_pages:
                 url, depth = queue.popleft()
                 url = urldefrag(url)[0]
