@@ -3518,6 +3518,90 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 detail="This integration requires a signed-in browser user.",
             )
 
+    @app.get("/integrations/bing-webmaster/connect", include_in_schema=False)
+    def bing_connect(principal: RequestPrincipal = Depends(authenticate)):
+        require_browser_principal(principal)
+        settings = bing_settings()
+        from .bing_webmaster import create_bing_transaction
+        with _connect(db_path) as db:
+            transaction = create_bing_transaction(
+                db, client_id=settings["client_id"],
+                redirect_uri=settings["redirect_uri"],
+                organization_id=principal.organization_id,
+                user_id=principal.actor_user_id,
+            )
+        from fastapi.responses import RedirectResponse
+        response = RedirectResponse(transaction.authorization_url, status_code=302)
+        response.set_cookie(
+            "rb_bing_state", transaction.state,
+            httponly=True,
+            secure=os.getenv("RANKBRIDGE_COOKIE_SECURE", "true").lower() != "false",
+            samesite="lax", path="/integrations/bing-webmaster/callback",
+            max_age=600,
+        )
+        return response
+
+    @app.get("/integrations/bing-webmaster/callback", include_in_schema=False)
+    def bing_callback(
+        code: str | None = None,
+        state: str | None = None,
+        error: str | None = None,
+        cookie_header: str | None = Header(default=None, alias="Cookie"),
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        if error or not code or not state:
+            raise HTTPException(status_code=400, detail="Bing Webmaster authorization was not completed.")
+        from http.cookies import SimpleCookie
+        cookie = SimpleCookie()
+        try:
+            cookie.load(cookie_header or "")
+            cookie_state = cookie["rb_bing_state"].value
+        except Exception:
+            raise HTTPException(status_code=400, detail="Bing OAuth state cookie is missing.")
+        if not hmac.compare_digest(cookie_state, state):
+            raise HTTPException(status_code=400, detail="Bing OAuth state does not match this browser.")
+        settings = bing_settings()
+        from .bing_webmaster import (
+            consume_bing_transaction, exchange_bing_code,
+            get_bing_user_sites, save_bing_connection,
+        )
+        with _connect(db_path) as db:
+            consumed = consume_bing_transaction(
+                db, state=state, organization_id=principal.organization_id,
+                user_id=principal.actor_user_id,
+            )
+        if not consumed:
+            raise HTTPException(status_code=400, detail="Bing OAuth state is invalid, expired, or already used.")
+        try:
+            token_payload = exchange_bing_code(
+                code=code, client_id=settings["client_id"],
+                client_secret=settings["client_secret"],
+                redirect_uri=settings["redirect_uri"],
+            )
+            # Validate the bearer token against the read-only site listing before persisting it.
+            get_bing_user_sites(token_payload["access_token"])
+            with _connect(db_path) as db:
+                save_bing_connection(
+                    db, organization_id=principal.organization_id,
+                    user_id=principal.actor_user_id,
+                    refresh_token=token_payload["refresh_token"],
+                    encryption_key=settings["encryption_key"],
+                )
+                record_tenant_event(
+                    db, principal, action="integration.bing_webmaster.connected",
+                    resource_type="integration", resource_id="bing_webmaster",
+                )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail="Bing token exchange failed. Check OAuth configuration and try connecting again.",
+            ) from exc
+        from fastapi.responses import RedirectResponse
+        response = RedirectResponse("/dashboard?bing=connected", status_code=303)
+        response.delete_cookie("rb_bing_state", path="/integrations/bing-webmaster/callback")
+        return response
+
     @app.get("/integrations/google-search-console/connect", include_in_schema=False)
     def gsc_connect(
         principal: RequestPrincipal = Depends(authenticate),
