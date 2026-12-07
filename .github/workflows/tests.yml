@@ -52,13 +52,18 @@ jobs:
           fi
           # The ingress gateway has no outbound NAT of its own.
           docker compose exec --no-TTY api-gateway sh -c 'if nc -z -w 2 1.1.1.1 443; then echo "gateway unexpectedly has direct public egress"; exit 1; fi'
-          # Both application containers retain DNS but have no direct public route.
+          # API and worker must have all HTTPX/urllib proxy variables configured.
           docker compose exec --no-TTY rankbridge python - <<'PY'
           import socket
           import httpx
           import os
 
-          assert os.environ["HTTPS_PROXY"] == "http://egress-proxy:3128"
+          proxy = "http://egress-proxy:3128"
+          assert os.environ["HTTPS_PROXY"] == proxy
+          assert os.environ["HTTP_PROXY"] == proxy
+          assert os.environ["https_proxy"] == proxy
+          assert os.environ["http_proxy"] == proxy
+          assert os.environ["NO_PROXY"] == "localhost,127.0.0.1,::1"
           socket.getaddrinfo("example.com", 443)
           try:
               socket.create_connection(("1.1.1.1", 443), timeout=2)
@@ -74,7 +79,14 @@ jobs:
           docker compose exec --no-TTY rankbridge-worker python - <<'PY'
           import socket
           import httpx
+          import os
 
+          proxy = "http://egress-proxy:3128"
+          assert os.environ["HTTPS_PROXY"] == proxy
+          assert os.environ["HTTP_PROXY"] == proxy
+          assert os.environ["https_proxy"] == proxy
+          assert os.environ["http_proxy"] == proxy
+          assert os.environ["NO_PROXY"] == "localhost,127.0.0.1,::1"
           socket.getaddrinfo("example.com", 443)
           try:
               socket.create_connection(("1.1.1.1", 443), timeout=2)
@@ -83,11 +95,8 @@ jobs:
           else:
               raise AssertionError("worker unexpectedly has direct public egress")
 
-          public = httpx.get(
-              "https://example.com",
-              proxy="http://egress-proxy:3128",
-              timeout=10,
-          )
+          # Scheduled Search Console and Bing syncs use HTTPX's environment proxy.
+          public = httpx.get("https://example.com", timeout=10)
           assert public.status_code == 200, public.status_code
           PY
           docker compose exec --no-TTY rankbridge-worker python scripts/verify_proxy_policy.py
