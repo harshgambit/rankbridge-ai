@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
+from .egress import validate_https_endpoint
+
 TRANSACTION_TTL_SECONDS = 600
 SESSION_TTL_SECONDS = 60 * 60 * 24 * 7
 _TOKEN_BYTES = 32
