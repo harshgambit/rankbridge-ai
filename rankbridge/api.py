@@ -2664,6 +2664,41 @@ def _initialize_database(db_path: str) -> None:
             CREATE INDEX IF NOT EXISTS idx_domain_verifications_project
                 ON domain_verifications(project_id, created_at DESC);
         """)
+        domain_schema = db.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'domain_verifications'"
+        ).fetchone()
+        if domain_schema and "'dns_txt'" not in (domain_schema["sql"] or ""):
+            # Expand the method CHECK constraint for databases created before DNS TXT support.
+            db.execute("DROP INDEX IF EXISTS idx_domain_verifications_project")
+            db.execute("ALTER TABLE domain_verifications RENAME TO domain_verifications_legacy")
+            db.execute("""
+                CREATE TABLE domain_verifications (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    organization_id TEXT,
+                    hostname TEXT NOT NULL,
+                    origin TEXT NOT NULL,
+                    verification_path TEXT NOT NULL,
+                    token_hash TEXT NOT NULL,
+                    method TEXT NOT NULL CHECK(method IN ('https_file', 'dns_txt')),
+                    status TEXT NOT NULL CHECK(status IN ('pending', 'verified', 'expired')),
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    verified_at TEXT
+                )
+            """)
+            db.execute(
+                """INSERT INTO domain_verifications
+                   SELECT id, project_id, organization_id, hostname, origin,
+                          verification_path, token_hash, method, status,
+                          created_at, expires_at, verified_at
+                   FROM domain_verifications_legacy"""
+            )
+            db.execute("DROP TABLE domain_verifications_legacy")
+            db.execute(
+                """CREATE INDEX IF NOT EXISTS idx_domain_verifications_project
+                   ON domain_verifications(project_id, created_at DESC)"""
+            )
         queue_columns = {row["name"] for row in db.execute("PRAGMA table_info(audit_queue)")}
         if "cancel_requested" not in queue_columns:
             db.execute("ALTER TABLE audit_queue ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0")
