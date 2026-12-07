@@ -145,6 +145,41 @@ Audit jobs and their latest progress snapshots are persisted in SQLite. Run the 
 Tenant provisioning is available only through a trusted local operator shell. After verifying a user through your identity provider outside RankBridge, provision the organization and one-time API key with `rankbridge tenant-create --name "Acme" --identity-provider "https://issuer.example/" --external-subject "verified-subject"`. The command does not perform or verify login; never pass an unverified subject. It prints the raw API key once. Revoke it with `rankbridge tenant-key-revoke --organization-id ORG_ID --key-id KEY_ID`. Set `RANKBRIDGE_DATABASE_PATH` or pass `--database` so the CLI and API use the same database. Browser OIDC authorization-code login and opaque sessions are implemented as an opt-in self-hosted feature. Configure all OIDC values below before enabling it. Invitations, team management, password login and self-service organization creation are not implemented. The durable SQLite queue supports a dedicated worker and lease recovery, but remains single-node and does not provide distributed multi-host execution. This is **not production-ready hosted SaaS**. Before public deployment add verified identity onboarding, domain ownership checks, network egress controls, rate limits, multi-host queue coordination, HTTPS, secret rotation, backups, operational monitoring and an independent security review. Bind to localhost for local use.
 
 
+### SQLite backup, restore and integrity checks
+
+RankBridge includes database maintenance commands for the self-hosted SQLite deployment:
+
+```powershell
+# Check the configured database
+rankbridge db-check
+
+# Create a consistent online backup (committed WAL data is included)
+$stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+rankbridge db-backup --output ".\\backups\\rankbridge-$stamp.sqlite3"
+
+# Restore a verified backup to a separate database
+rankbridge db-restore ".\\backups\\rankbridge-$stamp.sqlite3" --database ".\\rankbridge-restored.sqlite3"
+```
+
+The source database defaults to `RANKBRIDGE_DATABASE_PATH` or `rankbridge.sqlite3`. Backups are created with SQLite's online backup API, integrity-checked before publication, written through an atomic temporary file, and restricted to owner-only permissions where supported. Existing backup files are not replaced unless `--overwrite` is supplied.
+
+For Docker Compose, a backup can be created while the API and worker are running:
+
+```powershell
+docker compose exec rankbridge rankbridge db-backup --database /data/rankbridge.sqlite3 --output /data/backups/rankbridge.sqlite3
+docker compose exec rankbridge rankbridge db-check --database /data/rankbridge.sqlite3
+```
+
+Before restoring the live database, stop the API and worker. Then restore with explicit overwrite confirmation and restart them:
+
+```powershell
+docker compose stop rankbridge rankbridge-worker
+docker compose run --rm --no-deps rankbridge rankbridge db-restore /data/backups/rankbridge.sqlite3 --database /data/rankbridge.sqlite3 --overwrite
+docker compose up -d rankbridge rankbridge-worker
+```
+
+Backups contain tenant data and encrypted integration credentials. Protect them like production data: encrypt at rest and in transit, restrict access, copy them off the host, define retention, and periodically test restores. These commands provide single-node SQLite backup/restore primitives; they do not provide scheduled offsite backups or a complete disaster-recovery service.
+
 ### Optional OIDC browser login
 
 The self-hosted API includes an opt-in OIDC authorization-code flow with PKCE S256, one-time state and nonce, issuer/audience/JWKS ID-token verification, organization provisioning for first-time identities, hashed opaque sessions, HttpOnly session cookies, CSRF-protected logout, and session revocation.
