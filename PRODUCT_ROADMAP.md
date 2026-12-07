@@ -89,6 +89,7 @@ remain required before public SaaS exposure.
 ## Phase 4 — Durable cloud execution
 
 - [x] SQLite-backed durable audit queue with persisted crawl options, separate worker service, leases, crash recovery and up to three attempts.
+- [x] Fence expired worker leases: heartbeats cannot resurrect an expired lease, and stale workers cannot persist progress or finalize jobs.
 - [x] Per-tenant active queue limits, concurrent worker caps and rolling 30-day requested crawl-page budgets.
 - [ ] Redis-backed or managed queue for multi-host deployments and distributed locking.
 - [x] Optional `Idempotency-Key` support for audit submissions: retries with the same tenant-scoped key and identical payload return the original audit; reusing a key with a different request returns 409.
