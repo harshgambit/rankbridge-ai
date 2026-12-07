@@ -26,6 +26,7 @@ def validate_https_endpoint(value: str, *, name: str = "Endpoint") -> str:
         not isinstance(value, str)
         or not value
         or value != value.strip()
+        or any(character.isspace() or ord(character) < 32 for character in value)
         or parsed.scheme != "https"
         or not parsed.hostname
         or parsed.username is not None
