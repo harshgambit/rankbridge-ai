@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 
 from rankbridge.db_backup import backup_database, check_database, restore_database
+from typer.testing import CliRunner
+from rankbridge.cli import app
 
 
 def create_database(path: Path, *, value: str = "original") -> None:
@@ -98,3 +100,26 @@ def test_backup_file_permissions_are_private(tmp_path):
     create_database(source)
     backup_database(source, backup)
     assert backup.stat().st_mode & 0o777 == 0o600
+
+
+def test_cli_backup_check_and_restore_commands(tmp_path):
+    source = tmp_path / "source.sqlite3"
+    backup = tmp_path / "backup.sqlite3"
+    restored = tmp_path / "restored.sqlite3"
+    create_database(source, value="from CLI")
+
+    runner = CliRunner()
+    backup_result = runner.invoke(app, [
+        "db-backup", "--database", str(source), "--output", str(backup),
+    ])
+    assert backup_result.exit_code == 0, backup_result.output
+
+    check_result = runner.invoke(app, ["db-check", "--database", str(backup)])
+    assert check_result.exit_code == 0, check_result.output
+    assert "integrity" in check_result.output.lower()
+
+    restore_result = runner.invoke(app, [
+        "db-restore", str(backup), "--database", str(restored),
+    ])
+    assert restore_result.exit_code == 0, restore_result.output
+    assert read_value(restored) == "from CLI"
