@@ -159,19 +159,33 @@ def claim_next_job(
         db.close()
 
 
-def _heartbeat(db_path: str, audit_id: str, worker_id: str, lease_seconds: int, stop: threading.Event) -> None:
+def _renew_lease(db_path: str, audit_id: str, worker_id: str, lease_seconds: int) -> bool:
+    """Renew only a live lease; an expired lease is permanently fenced."""
+    now = _now()
+    db = _connect(db_path)
+    try:
+        cursor = db.execute(
+            """UPDATE audit_queue SET lease_expires_at = ?, updated_at = ?
+               WHERE audit_id = ? AND worker_id = ? AND status = 'running'
+                 AND lease_expires_at > ?""",
+            (_lease_until(lease_seconds), now, audit_id, worker_id, now),
+        )
+        db.commit()
+        return cursor.rowcount == 1
+    finally:
+        db.close()
+
+
+def _heartbeat(
+    db_path: str, audit_id: str, worker_id: str, lease_seconds: int,
+    stop: threading.Event, lease_lost: threading.Event | None = None,
+) -> None:
     interval = max(1.0, lease_seconds / 3)
     while not stop.wait(interval):
-        db = _connect(db_path)
-        try:
-            db.execute(
-                """UPDATE audit_queue SET lease_expires_at = ?, updated_at = ?
-                   WHERE audit_id = ? AND worker_id = ? AND status = 'running'""",
-                (_lease_until(lease_seconds), _now(), audit_id, worker_id),
-            )
-            db.commit()
-        finally:
-            db.close()
+        if not _renew_lease(db_path, audit_id, worker_id, lease_seconds):
+            if lease_lost is not None:
+                lease_lost.set()
+            return
 
 
 def _persist_progress(db_path: str, audit_id: str, worker_id: str, snapshot: dict) -> None:
@@ -191,8 +205,9 @@ def _persist_progress(db_path: str, audit_id: str, worker_id: str, snapshot: dic
                WHERE audit_id = ? AND EXISTS (
                  SELECT 1 FROM audit_queue
                  WHERE audit_id = ? AND worker_id = ? AND status = 'running'
+                   AND lease_expires_at > ?
                )""",
-            (stage, crawled, skipped, discovered, now, audit_id, audit_id, worker_id),
+            (stage, crawled, skipped, discovered, now, audit_id, audit_id, worker_id, now),
         )
         if updated.rowcount:
             db.execute(
@@ -213,8 +228,9 @@ def _is_cancel_requested(db_path: str, audit_id: str, worker_id: str) -> bool:
     db = _connect(db_path)
     try:
         row = db.execute(
-            "SELECT cancel_requested FROM audit_queue WHERE audit_id = ? AND worker_id = ? AND status = 'running'",
-            (audit_id, worker_id),
+            """SELECT cancel_requested FROM audit_queue WHERE audit_id = ? AND worker_id = ?
+               AND status = 'running' AND lease_expires_at > ?""",
+            (audit_id, worker_id, _now()),
         ).fetchone()
         return bool(row and row["cancel_requested"])
     finally:
@@ -241,8 +257,9 @@ def _finish_cancelled(db_path: str, audit_id: str, worker_id: str) -> None:
     try:
         db.execute("BEGIN IMMEDIATE")
         owner = db.execute(
-            "SELECT 1 FROM audit_queue WHERE audit_id = ? AND worker_id = ? AND status = 'running'",
-            (audit_id, worker_id),
+            """SELECT 1 FROM audit_queue WHERE audit_id = ? AND worker_id = ?
+               AND status = 'running' AND lease_expires_at > ?""",
+            (audit_id, worker_id, now),
         ).fetchone()
         if owner is None:
             db.commit()
@@ -272,8 +289,9 @@ def _finish_success(db_path: str, audit_id: str, worker_id: str, report_json: st
     try:
         db.execute("BEGIN IMMEDIATE")
         owner = db.execute(
-            "SELECT cancel_requested FROM audit_queue WHERE audit_id = ? AND worker_id = ? AND status = 'running'",
-            (audit_id, worker_id),
+            """SELECT cancel_requested FROM audit_queue WHERE audit_id = ? AND worker_id = ?
+               AND status = 'running' AND lease_expires_at > ?""",
+            (audit_id, worker_id, _now()),
         ).fetchone()
         if owner is None:
             db.commit()
@@ -325,8 +343,9 @@ def _finish_failure(
     try:
         db.execute("BEGIN IMMEDIATE")
         owner = db.execute(
-            "SELECT cancel_requested FROM audit_queue WHERE audit_id = ? AND worker_id = ? AND status = 'running'",
-            (audit_id, worker_id),
+            """SELECT cancel_requested FROM audit_queue WHERE audit_id = ? AND worker_id = ?
+               AND status = 'running' AND lease_expires_at > ?""",
+            (audit_id, worker_id, _now()),
         ).fetchone()
         if owner is None:
             db.commit()
@@ -383,19 +402,25 @@ def process_next_job(
     if job is None:
         return False
     stop = threading.Event()
+    lease_lost = threading.Event()
     heartbeat = threading.Thread(
         target=_heartbeat,
-        args=(db_path, job["audit_id"], worker, lease, stop),
+        args=(db_path, job["audit_id"], worker, lease, stop, lease_lost),
         daemon=True,
     )
     heartbeat.start()
     try:
         if audit_function is audit_site:
+            def persist_snapshot(snapshot: dict) -> None:
+                if lease_lost.is_set():
+                    raise RuntimeError("Worker lease lost.")
+                _persist_progress(db_path, job["audit_id"], worker, snapshot)
+                if lease_lost.is_set():
+                    raise RuntimeError("Worker lease lost.")
+
             report = audit_function(
                 job["target"], job["options"],
-                progress_callback=lambda snapshot: _persist_progress(
-                    db_path, job["audit_id"], worker, snapshot,
-                ),
+                progress_callback=persist_snapshot,
             )
         else:
             report = audit_function(job["target"], job["options"])
