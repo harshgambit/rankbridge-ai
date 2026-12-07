@@ -43,6 +43,9 @@ def main() -> None:
         )
 
     with httpx.Client(proxy=PROXY, timeout=5) as client:
+        public = client.get("https://example.com", timeout=10)
+        if public.status_code != 200:
+            raise AssertionError(f"crawler proxy did not allow public web access: HTTP {public.status_code}")
         for url in BLOCKED_DESTINATIONS:
             response = client.get(url)
             if response.status_code != 403:
