@@ -10,10 +10,20 @@ services:
       RANKBRIDGE_PORT: 8000
       RANKBRIDGE_DATABASE_PATH: /data/rankbridge.sqlite3
       RANKBRIDGE_COOKIE_SECURE: "true"
-    ports:
-      - "127.0.0.1:8000:8000"
+      RANKBRIDGE_EGRESS_PROXY: http://egress-proxy:3128
+      RANKBRIDGE_REQUIRE_EGRESS_PROXY: "true"
+      HTTP_PROXY: http://egress-proxy:3128
+      HTTPS_PROXY: http://egress-proxy:3128
+      http_proxy: http://egress-proxy:3128
+      https_proxy: http://egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1,::1,rankbridge,rankbridge-worker,egress-proxy,api-gateway
+      no_proxy: localhost,127.0.0.1,::1,rankbridge,rankbridge-worker,egress-proxy,api-gateway
+    dns:
+      - 172.31.250.2
     volumes:
       - rankbridge-data:/data
+    networks:
+      - crawler-private
     healthcheck:
       test:
         - CMD
@@ -24,13 +34,43 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
+
+  api-gateway:
+    build: ./deploy/api-gateway
+    image: rankbridge-api-gateway:local
+    restart: unless-stopped
+    user: "33:33"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8000:8080"
+    networks:
+      - crawler-private
+      - api-ingress
+    depends_on:
+      rankbridge:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8080"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
 
   egress-proxy:
     build: ./deploy/egress-proxy
     image: rankbridge-egress-proxy:local
     restart: unless-stopped
-    # The proxy bridges the isolated worker network to the outbound network.
-    # It relays DNS to the worker but does not publish either service port.
+    # The proxy bridges the isolated app network to outbound connectivity.
+    # It relays DNS to app services but does not publish either service port.
     networks:
       crawler-private:
         ipv4_address: 172.31.250.2
@@ -69,12 +109,17 @@ services:
         condition: service_healthy
 
 networks:
-  # No default route: the worker can only reach the proxy on this network.
+  # Neither API nor worker has a default route; all public HTTP(S) goes via Squid.
   crawler-private:
     internal: true
     ipam:
       config:
         - subnet: 172.31.250.0/24
+  # The ingress gateway needs host port publishing, but no outbound NAT.
+  api-ingress:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
   # Only the proxy is attached here and can open outbound connections.
   proxy-egress: {}
 

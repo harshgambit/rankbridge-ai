@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: cp .env.example .env
       - run: docker compose config --quiet
-      - name: Smoke test API, isolated worker and controlled egress proxy
+      - name: Smoke test isolated API/worker and controlled egress proxy
         run: |
           docker compose up --detach --build
           healthy=false
@@ -50,7 +50,30 @@ jobs:
             docker compose down --volumes
             exit 1
           fi
-          # DNS is relayed through the dual-homed proxy; direct public TCP egress is blocked.
+          # The ingress gateway has no outbound NAT of its own.
+          docker compose exec --no-TTY api-gateway sh -c 'if nc -z -w 2 1.1.1.1 443; then echo "gateway unexpectedly has direct public egress"; exit 1; fi'
+          # Both application containers retain DNS but have no direct public route.
+          docker compose exec --no-TTY rankbridge python - <<'PY'
+          import socket
+          import httpx
+          import os
+
+          assert os.environ["HTTPS_PROXY"] == "http://egress-proxy:3128"
+          socket.getaddrinfo("example.com", 443)
+          try:
+              socket.create_connection(("1.1.1.1", 443), timeout=2)
+          except OSError:
+              pass
+          else:
+              raise AssertionError("API unexpectedly has direct public egress")
+
+          # HTTPX uses the configured HTTPS_PROXY environment variable.
+          public = httpx.get("https://example.com", timeout=10)
+          assert public.status_code == 200, public.status_code
+
+          private = httpx.get("http://172.31.250.2:3128", timeout=5)
+          assert private.status_code == 403, private.status_code
+          PY
           docker compose exec --no-TTY rankbridge-worker python - <<'PY'
           import socket
           import httpx
@@ -63,7 +86,6 @@ jobs:
           else:
               raise AssertionError("worker unexpectedly has direct public egress")
 
-          # Public web traffic succeeds only through the approved proxy.
           public = httpx.get(
               "https://example.com",
               proxy="http://egress-proxy:3128",
@@ -71,7 +93,6 @@ jobs:
           )
           assert public.status_code == 200, public.status_code
 
-          # The proxy must deny even its own private-network address as a destination.
           private = httpx.get(
               "http://172.31.250.2:3128",
               proxy="http://egress-proxy:3128",
