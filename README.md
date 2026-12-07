@@ -514,14 +514,17 @@ The dashboard lists sites available to the connected Bing account and can
 manually sync daily clicks and impressions for a selected site. The report
 derives CTR from those totals; it does not claim average position or keyword
 rankings. The sync window defaults to the last 28 complete days ending three
-days before the run date. Snapshots are tenant-scoped and appear in history.
+days before the run date. Snapshots are tenant-scoped and appear in history. Automatic refresh can be
+configured from 6 hours to 7 days with a 7–90 day lookback; the dedicated worker
+checks due schedules once per minute and processes one per pass. Workspaces can
+have five active schedules by default, configurable with
+`RANKBRIDGE_TENANT_MAX_BING_SCHEDULES`. Disconnecting Bing pauses its schedules.
 This integration is read-only: it does not submit URLs, change site settings
 or modify website content. Disconnect removes the local token; revoke the
 application separately from Bing account settings if required.
 
 The implementation uses Bing's JSON/HTTP API with OAuth bearer tokens, not
-the legacy SOAP or POX protocols. Scheduled Bing refresh and query/page-level
-analytics remain future work.
+the legacy SOAP or POX protocols. Query/page-level analytics remain future work.
 
 ## Project domain ownership verification
 
