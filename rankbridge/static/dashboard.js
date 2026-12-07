@@ -624,26 +624,34 @@
     }
   }
 
-  async function startDomainVerification(project, button, card) {
+  async function startDomainVerification(project, button, card, method) {
     button.disabled = true;
+    const methodLabel = method === "dns_txt" ? "DNS TXT" : "HTTPS file";
     button.textContent = "Creating challenge…";
     try {
       const challenge = await request(
         "/v1/projects/" + encodeURIComponent(project.id) + "/domain-verifications",
-        {method: "POST"}
+        {method: "POST", body: JSON.stringify({method})}
       );
       const panel = node("section", "domain-verification-panel");
-      panel.append(node("h4", "", "Verify " + challenge.hostname));
+      panel.append(node("h4", "", "Verify " + challenge.hostname + " via " + methodLabel));
+      panel.append(node("p", "muted", challenge.instructions));
+      if (method === "https_file") {
+        panel.append(node("p", "muted", "Publish this plain-text file on the HTTPS website:"));
+        panel.append(node("code", "domain-verification-path", challenge.file_path));
+      } else {
+        panel.append(node("p", "muted", "Create this DNS record:"));
+        panel.append(node("code", "domain-verification-path",
+          challenge.dns_record_name + "  " + challenge.dns_record_type));
+      }
       panel.append(node("p", "muted",
-        "Upload a plain-text file at this exact path on your HTTPS website:"));
-      const path = node("code", "domain-verification-path", challenge.file_path);
-      panel.append(path);
-      panel.append(node("p", "muted",
-        "The file contents must be exactly this one-time token (a trailing newline is okay):"));
+        method === "dns_txt"
+          ? "Set the TXT record value to this exact one-time token:"
+          : "The file contents must be exactly this one-time token (a trailing newline is okay):"));
       const token = node("code", "domain-verification-token", challenge.verification_token);
       panel.append(token);
       const controls = node("div", "card-actions");
-      const copy = node("button", "button-secondary", "Copy token");
+      const copy = node("button", "button-secondary", "Copy token/value");
       copy.type = "button";
       copy.addEventListener("click", async () => {
         try {
@@ -653,13 +661,16 @@
           copy.textContent = "Copy unavailable — select the token";
         }
       });
-      const verify = node("button", "primary-small", "I've uploaded the file — verify");
+      const verify = node("button", "primary-small",
+        method === "dns_txt" ? "I've added the TXT record — verify" : "I've uploaded the file — verify");
       verify.type = "button";
       const status = node("p", "message", "Challenge expires " +
         new Date(challenge.expires_at).toLocaleString() + ".");
       verify.addEventListener("click", async () => {
         verify.disabled = true;
-        status.textContent = "Checking the HTTPS file…";
+        status.textContent = method === "dns_txt"
+          ? "Checking DNS TXT propagation…"
+          : "Checking the HTTPS file…";
         try {
           const result = await request(
             "/v1/projects/" + encodeURIComponent(project.id) +
@@ -686,7 +697,7 @@
       showMessage("#project-message", error.message, true);
     } finally {
       button.disabled = false;
-      button.textContent = "Verify domain";
+      button.textContent = method === "dns_txt" ? "Verify via DNS TXT" : "Verify via HTTPS file";
     }
   }
 
@@ -709,11 +720,15 @@
       const history = node("button", "button-secondary", "View history");
       history.type = "button";
       history.addEventListener("click", () => loadHistory(project));
-      const verifyDomain = node("button", "button-secondary", "Verify domain");
-      verifyDomain.type = "button";
-      verifyDomain.addEventListener("click", () =>
-        startDomainVerification(project, verifyDomain, card));
-      actions.append(run, history, verifyDomain);
+      const verifyFile = node("button", "button-secondary", "Verify via HTTPS file");
+      verifyFile.type = "button";
+      verifyFile.addEventListener("click", () =>
+        startDomainVerification(project, verifyFile, card, "https_file"));
+      const verifyDns = node("button", "button-secondary", "Verify via DNS TXT");
+      verifyDns.type = "button";
+      verifyDns.addEventListener("click", () =>
+        startDomainVerification(project, verifyDns, card, "dns_txt"));
+      actions.append(run, history, verifyFile, verifyDns);
       card.append(actions);
       projectsRoot.append(card);
     });

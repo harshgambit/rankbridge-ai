@@ -391,3 +391,112 @@ def test_domain_verification_requires_https_and_invalidates_old_challenges(clien
             (first["id"],),
         ).fetchone()
     assert old["status"] == "expired"
+
+
+
+def test_dns_txt_domain_verification_round_trip(client, monkeypatch):
+    import dns.resolver
+
+    project = client.post(
+        "/v1/projects", headers=headers(),
+        json={"name": "DNS verified site", "base_url": "http://example.com"},
+    ).json()
+    challenge = client.post(
+        f"/v1/projects/{project['id']}/domain-verifications",
+        headers=headers(),
+        json={"method": "dns_txt"},
+    )
+    assert challenge.status_code == 201
+    payload = challenge.json()
+    assert payload["method"] == "dns_txt"
+    assert payload["dns_record_name"] == "_rankbridge-verification.example.com"
+    assert payload["dns_record_type"] == "TXT"
+    assert payload["dns_record_value"] == payload["verification_token"]
+
+    class FakeTXT:
+        def __init__(self, value):
+            self.strings = (value.encode("utf-8"),)
+
+    monkeypatch.setattr(
+        dns.resolver, "resolve",
+        lambda name, record_type, lifetime: [FakeTXT(payload["verification_token"])],
+    )
+    verified = client.post(
+        f"/v1/projects/{project['id']}/domain-verifications/{payload['id']}/verify",
+        headers=headers(),
+    )
+    assert verified.status_code == 200
+    assert verified.json()["status"] == "verified"
+
+
+def test_dns_txt_domain_verification_rejects_wrong_value(client, monkeypatch):
+    import dns.resolver
+
+    project = client.post(
+        "/v1/projects", headers=headers(),
+        json={"name": "DNS mismatch", "base_url": "https://example.net"},
+    ).json()
+    challenge = client.post(
+        f"/v1/projects/{project['id']}/domain-verifications",
+        headers=headers(),
+        json={"method": "dns_txt"},
+    ).json()
+
+    class FakeTXT:
+        strings = (b"wrong-value",)
+
+    monkeypatch.setattr(
+        dns.resolver, "resolve",
+        lambda name, record_type, lifetime: [FakeTXT()],
+    )
+    response = client.post(
+        f"/v1/projects/{project['id']}/domain-verifications/{challenge['id']}/verify",
+        headers=headers(),
+    )
+    assert response.status_code == 409
+    assert "DNS TXT challenge was not found" in response.json()["detail"]
+
+
+def test_domain_verification_migrates_legacy_https_only_constraint(tmp_path):
+    import sqlite3
+
+    path = str(tmp_path / "legacy-domain-verification.sqlite3")
+    db = sqlite3.connect(path)
+    db.executescript("""
+        CREATE TABLE projects (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL,
+            base_url TEXT NOT NULL, created_at TEXT NOT NULL
+        );
+        INSERT INTO projects VALUES (
+            'legacy-project', 'Legacy', 'https://example.com',
+            '2026-12-01T00:00:00+00:00'
+        );
+        CREATE TABLE domain_verifications (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            organization_id TEXT, hostname TEXT NOT NULL, origin TEXT NOT NULL,
+            verification_path TEXT NOT NULL, token_hash TEXT NOT NULL,
+            method TEXT NOT NULL CHECK(method IN ('https_file')),
+            status TEXT NOT NULL CHECK(status IN ('pending', 'verified', 'expired')),
+            created_at TEXT NOT NULL, expires_at TEXT NOT NULL, verified_at TEXT
+        );
+        INSERT INTO domain_verifications VALUES (
+            'legacy-verification', 'legacy-project', NULL, 'example.com',
+            'https://example.com', '/.well-known/rankbridge-verification/legacy.txt',
+            'legacy-hash', 'https_file', 'verified',
+            '2026-12-01T00:00:00+00:00', '2026-12-02T00:00:00+00:00',
+            '2026-12-01T00:01:00+00:00'
+        );
+    """)
+    db.close()
+    api._initialize_database(path)
+    with api._connect(path) as db:
+        schema = db.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='domain_verifications'"
+        ).fetchone()["sql"]
+        row = db.execute(
+            "SELECT id, method, status FROM domain_verifications WHERE id = 'legacy-verification'"
+        ).fetchone()
+    assert "'dns_txt'" in schema
+    assert row["method"] == "https_file"
+    assert row["status"] == "verified"
