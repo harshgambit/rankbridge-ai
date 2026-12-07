@@ -311,9 +311,9 @@ Create or update an automatic refresh with
 (maximum 25,000), `lookback_days` (7–90) and `frequency_hours` (6–168).
 List schedules with `GET .../schedules`; pause/resume with
 `POST .../schedules/{schedule_id}/pause` or `/resume`; delete with
-`DELETE .../schedules/{schedule_id}`. The dedicated worker checks due
-schedules once per minute, processes up to three per pass and rechecks owner
-permissions before each sync. Scheduled windows end three days before the run
+`DELETE .../schedules/{schedule_id}`. The dedicated worker checks due schedules on its polling loop, processes one
+per pass and rechecks owner permissions before each sync. Long-running audits
+may delay a scheduled sync. Scheduled windows end three days before the run
 date. Each workspace is limited to five active schedules by default; set
 `RANKBRIDGE_TENANT_MAX_GSC_SCHEDULES` to change the cap.
 
@@ -516,7 +516,7 @@ derives CTR from those totals; it does not claim average position or keyword
 rankings. The sync window defaults to the last 28 complete days ending three
 days before the run date. Snapshots are tenant-scoped and appear in history. Automatic refresh can be
 configured from 6 hours to 7 days with a 7–90 day lookback; the dedicated worker
-checks due schedules once per minute and processes one per pass. Workspaces can
+checks due schedules on its polling loop and processes one per pass; long-running audits may delay a scheduled sync. Workspaces can
 have five active schedules by default, configurable with
 `RANKBRIDGE_TENANT_MAX_BING_SCHEDULES`. Disconnecting Bing pauses its schedules.
 This integration is read-only: it does not submit URLs, change site settings
@@ -546,8 +546,8 @@ or guarantee future control.
 When Google Search Console is connected, a browser user can create an automatic
 refresh schedule from the dashboard. Choose an owner-level property, query or
 page dimension, a 7–90 day lookback window, and a frequency from 6 hours to
-7 days. The worker checks due schedules once per minute and processes one
-per pass. Each workspace can have five active schedules by default; operators
+7 days. The worker checks due schedules on its polling loop and processes one per
+pass; long-running audits may delay a scheduled sync. Each workspace can have five active schedules by default; operators
 can change this cap with `RANKBRIDGE_TENANT_MAX_GSC_SCHEDULES`. Each snapshot uses final Search Analytics data ending three days
 before the run date to avoid relying on the freshest provisional days.
 
