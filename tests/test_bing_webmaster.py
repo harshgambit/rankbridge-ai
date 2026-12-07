@@ -82,12 +82,14 @@ def test_bing_oauth_state_is_one_time_and_bound_to_user():
     db.execute("INSERT INTO organizations VALUES ('org-a')")
     db.execute("INSERT INTO users VALUES ('user-a')")
     initialize_bing_schema(db)
+    db.commit()
     transaction = create_bing_transaction(
         db, client_id="bing-client", redirect_uri=BING_REDIRECT,
         organization_id="org-a", user_id="user-a",
     )
     parsed = urlparse(transaction.authorization_url)
     query = parse_qs(parsed.query)
+    db.commit()
     assert parsed.netloc == "www.bing.com"
     assert query["scope"] == ["Webmaster.read"]
     assert query["response_type"] == ["code"]
@@ -135,15 +137,19 @@ def test_bing_oauth_callback_sites_sync_and_disconnect(tmp_path, monkeypatch):
 
     def fake_post(url, **kwargs):
         assert url == "https://www.bing.com/webmasters/oauth/token"
-        assert kwargs["data"]["grant_type"] == "authorization_code"
+        if kwargs["data"]["grant_type"] == "authorization_code":
+            return SimpleNamespace(
+                raise_for_status=lambda: None,
+                json=lambda: {
+                    "access_token": "bing-access-token",
+                    "refresh_token": "bing-refresh-token-issued",
+                    "expires_in": 3600,
+                    "token_type": "Bearer",
+                },
+            )
         return SimpleNamespace(
             raise_for_status=lambda: None,
-            json=lambda: {
-                "access_token": "bing-access-token",
-                "refresh_token": "bing-refresh-token-issued",
-                "expires_in": 3600,
-                "token_type": "Bearer",
-            },
+            json=lambda: {"access_token": "bing-access-token"},
         )
 
     def fake_get(url, **kwargs):
@@ -161,7 +167,7 @@ def test_bing_oauth_callback_sites_sync_and_disconnect(tmp_path, monkeypatch):
     callback = client.get(
         "/integrations/bing-webmaster/callback",
         params={"code": "bing-auth-code", "state": state},
-        cookies=cookies,
+        cookies={**cookies, "rb_bing_state": state},
     )
     assert callback.status_code == 303
     assert callback.headers["location"] == "/dashboard?bing=connected"
