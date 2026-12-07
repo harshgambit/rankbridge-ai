@@ -47,21 +47,10 @@ def claim_next_job(
     )
 
 def _renew_lease(db_path: str, audit_id: str, worker_id: str, lease_seconds: int) -> bool:
-    """Renew only a live lease; an expired lease is permanently fenced."""
-    now = _now()
-    db = _connect(db_path)
-    try:
-        cursor = db.execute(
-            """UPDATE audit_queue SET lease_expires_at = ?, updated_at = ?
-               WHERE audit_id = ? AND worker_id = ? AND status = 'running'
-                 AND lease_expires_at > ?""",
-            (_lease_until(lease_seconds), now, audit_id, worker_id, now),
-        )
-        db.commit()
-        return cursor.rowcount == 1
-    finally:
-        db.close()
+    """Compatibility wrapper for the SQLite queue repository."""
+    from .sqlite_queue import renew_lease
 
+    return renew_lease(db_path, audit_id, worker_id, lease_seconds)
 
 def _heartbeat(
     db_path: str, audit_id: str, worker_id: str, lease_seconds: int,
