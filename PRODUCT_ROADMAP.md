@@ -98,7 +98,8 @@ remain required before public SaaS exposure.
 - [x] Isolate the Compose worker on an internal-only network with no default route; the Squid sidecar relays DNS and is the only service with outbound network access. CI verifies DNS resolution, blocked direct worker egress, successful proxied public HTTPS and private-destination denial.
 - [x] Isolate the Compose API and worker on an internal-only network; API HTTPX/urllib traffic and worker crawler traffic use Squid. Add a loopback-published Nginx ingress gateway on a no-masquerade bridge. CI verifies app direct egress is blocked, public HTTPS works through the proxy, and the gateway remains reachable without direct public egress.
 - [ ] Apply equivalent network policy to Kubernetes/other orchestration and add provider-specific destination allowlists for API integrations.
-- [ ] Validate DNS rebinding, IPv4/IPv6 and cloud-metadata protections in the production environment.
+- [x] Add CI coverage for loopback, link-local metadata, private/shared/reserved/documentation/multicast IPv4, loopback/link-local/private/documentation/multicast IPv6, and a synthetic hostname resolving to a private IP; run the matrix from both API and worker through Squid.
+- [ ] Validate time-varying DNS rebinding, IPv4/IPv6 and cloud-metadata protections in the production environment.
 - Observability, alerting, backups and disaster recovery.
 
 ## Phase 5 — Approval-controlled automation (restricted WordPress writes implemented)
