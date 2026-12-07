@@ -93,9 +93,10 @@ remain required before public SaaS exposure.
 - [x] Durable latest-state audit progress snapshots, tenant-scoped polling API and dashboard updates; last known counters survive expired-lease recovery.
 - [x] Configurable audit and tenant activity retention with bounded daily pruning; active jobs and audits tied to WordPress review history are protected.
 - [x] Live audit progress event streaming with tenant-scoped authenticated SSE and resumable event IDs.
-- [x] Route crawler robots, sitemap and page requests through an operator-controlled egress proxy when required; fail closed when `RANKBRIDGE_REQUIRE_EGRESS_PROXY=true` and no proxy is configured.
-- [ ] Deploy and verify proxy-side destination-IP ACLs that block private/reserved/metadata targets after DNS resolution; application configuration alone cannot enforce proxy policy.
-- [ ] Network-level egress restrictions for all other outbound integrations, plus deployment-specific SSRF/DNS-rebinding validation.
+- [x] Route crawler robots, sitemap and page requests through an operator-controlled egress proxy; fail closed when the proxy is required but missing.
+- [x] Add a Compose-managed Squid proxy with non-public destination ACLs, restricted web ports, an unpublished listener and a CI check proving private-service access is denied through the proxy.
+- [ ] Enforce host/orchestrator network policy preventing worker direct-egress bypass; validate DNS rebinding, IPv4/IPv6 and cloud-metadata protections in the production environment.
+- [ ] Network-level egress restrictions for other outbound integrations.
 - Observability, alerting, backups and disaster recovery.
 
 ## Phase 5 — Approval-controlled automation (restricted WordPress writes implemented)

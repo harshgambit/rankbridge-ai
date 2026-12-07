@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: cp .env.example .env
       - run: docker compose config --quiet
-      - name: Smoke test API and durable worker services
+      - name: Smoke test API, worker and SSRF-blocking egress proxy
         run: |
           docker compose up --detach --build
           healthy=false
@@ -50,6 +50,8 @@ jobs:
             docker compose down --volumes
             exit 1
           fi
+          # The proxy must refuse a request targeting another private Compose service.
+          docker compose exec --no-TTY rankbridge-worker python -c "import httpx; r=httpx.get('http://rankbridge:8000/health', proxy='http://egress-proxy:3128', timeout=5); assert r.status_code == 403, f'proxy failed to block private destination: {r.status_code}'"
           docker compose down --volumes
 
   dashboard-js-check:
