@@ -50,7 +50,7 @@ def analyze_report_with_ai(
 
     Configure RANKBRIDGE_AI_API_KEY, RANKBRIDGE_AI_MODEL and optionally
     RANKBRIDGE_AI_ENDPOINT. The endpoint must be an HTTPS OpenAI-compatible
-    chat-completions URL (HTTP is permitted only for localhost development).
+    chat-completions URL (HTTP is permitted only for exact loopback hosts in local development when proxy enforcement is disabled).
     """
     key = api_key or os.getenv("RANKBRIDGE_AI_API_KEY")
     model_name = model or os.getenv("RANKBRIDGE_AI_MODEL")
