@@ -16,9 +16,9 @@ def _load_snapshot(path: Path) -> dict:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise argparse.ArgumentTypeError(f"cannot read snapshot {path}: {exc}") from exc
+        raise ValueError(f"cannot read snapshot {path}: {exc}") from exc
     if not isinstance(value, dict) or not isinstance(value.get("tables"), list):
-        raise argparse.ArgumentTypeError(f"invalid schema snapshot: {path}")
+        raise ValueError(f"invalid schema snapshot: {path}")
     return value
 
 
@@ -28,8 +28,12 @@ def main() -> int:
     parser.add_argument("after", type=Path, help="Later exported schema JSON")
     args = parser.parse_args()
 
-    before = _load_snapshot(args.before)
-    after = _load_snapshot(args.after)
+    try:
+        before = _load_snapshot(args.before)
+        after = _load_snapshot(args.after)
+    except ValueError as exc:
+        parser.error(str(exc))
+
     print(serialize_schema_diff(compare_sqlite_schema(before, after)), end="")
     return 0
 
