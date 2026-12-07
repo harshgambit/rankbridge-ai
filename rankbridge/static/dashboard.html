@@ -109,6 +109,32 @@
           </div>
           <p id="bing-message" class="message" role="status"></p>
           <div id="bing-sync-history" class="visibility-imports"></div>
+          <section class="bing-schedule-section">
+            <h3>Automatic refresh</h3>
+            <p class="muted">Automatically refresh daily clicks and impressions for this Bing site.</p>
+            <form id="bing-schedule-form" class="bing-schedule-form">
+              <label for="bing-schedule-frequency">Refresh frequency
+                <select id="bing-schedule-frequency">
+                  <option value="6">Every 6 hours</option>
+                  <option value="12">Every 12 hours</option>
+                  <option value="24" selected>Daily</option>
+                  <option value="48">Every 2 days</option>
+                  <option value="168">Weekly</option>
+                </select>
+              </label>
+              <label for="bing-schedule-lookback">Look back
+                <select id="bing-schedule-lookback">
+                  <option value="7">7 days</option>
+                  <option value="14">14 days</option>
+                  <option value="28" selected>28 days</option>
+                  <option value="56">56 days</option>
+                  <option value="90">90 days</option>
+                </select>
+              </label>
+              <button id="bing-schedule-submit" type="submit">Enable automatic refresh</button>
+            </form>
+            <div id="bing-schedules-list" class="visibility-imports"></div>
+          </section>
           <button id="bing-disconnect-button" class="button-secondary" type="button">Disconnect Bing</button>
         </div>
         <p id="bing-connect-message" class="message" role="status"></p>
