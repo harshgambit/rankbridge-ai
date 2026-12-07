@@ -53,6 +53,8 @@ jobs:
           fi
           # The ingress gateway has no outbound NAT of its own.
           docker compose exec --no-TTY api-gateway sh -c 'if nc -z -w 2 1.1.1.1 443; then echo "gateway unexpectedly has direct public egress"; exit 1; fi'
+          # Confirm the operator-supplied hostname was parsed into the active Squid ACL.
+          docker compose exec --no-TTY egress-proxy sh -c 'grep -qx "api.github.com" /etc/squid/api-allowed-domains.txt'
           # API and worker use the restricted provider listener (3129).
           docker compose exec --no-TTY rankbridge python - <<'PY'
           import socket
