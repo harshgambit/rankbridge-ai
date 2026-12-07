@@ -78,7 +78,8 @@ encryption, consent, rate limits and integration tests using mocked providers.
 - [x] Exact-host project ownership verification via one-time HTTPS well-known file challenge.
 - [x] DNS TXT verification as an alternative method.
 - [x] Single-node SQLite online backup, integrity check and guarded restore CLI.
-- [ ] Quotas, abuse controls, scheduled offsite backups, deletion/export workflows and hosted disaster recovery.
+- [x] Add persistent organization/operator API request limits and a separate hourly audit-submission throttle with 429/Retry-After responses.
+- [ ] Expand quotas and abuse controls, scheduled offsite backups, deletion/export workflows and hosted disaster recovery.
 
 **Security boundary:** the configured operator key remains a privileged
 all-tenant credential. The initial browser OIDC flow is self-hosted; hosted SaaS
@@ -102,6 +103,7 @@ remain required before public SaaS exposure.
 - [x] Validate configured AI and OIDC endpoint authorities: reject malformed URLs, credentials, fragments, loopback/private literal addresses and insecure schemes; allow plain-HTTP AI endpoints only for exact loopback hosts in local development.
 - [x] Split Squid into a public-web crawler listener and a provider-only API listener; enforce built-in Google/Bing/Microsoft/OpenAI/Anthropic/Azure OpenAI/WordPress.com domains plus validated operator-configured hostnames. CI verifies allowed provider/custom domains and denies unrelated public domains from both API and worker.
 - [ ] Add dynamic per-workspace provider allowlists for hosted multi-tenant deployments and apply equivalent network policy to Kubernetes/other orchestration.
+- [ ] Replace SQLite fixed-window rate limits with a shared Redis-backed limiter for multi-host deployments.
 - [x] Add CI coverage for loopback, link-local metadata, private/shared/reserved/documentation/multicast IPv4, loopback/link-local/private/documentation/multicast IPv6, and a synthetic hostname resolving to a private IP; run the matrix from both API and worker through Squid.
 - [ ] Validate time-varying DNS rebinding, IPv4/IPv6 and cloud-metadata protections in the production environment.
 - Observability, alerting, scheduled offsite backups and disaster recovery.
