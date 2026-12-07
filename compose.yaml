@@ -16,12 +16,10 @@ services:
       HTTPS_PROXY: http://egress-proxy:3128
       http_proxy: http://egress-proxy:3128
       https_proxy: http://egress-proxy:3128
-      NO_PROXY: localhost,127.0.0.1,::1,rankbridge,rankbridge-worker,egress-proxy
-      no_proxy: localhost,127.0.0.1,::1,rankbridge,rankbridge-worker,egress-proxy
+      NO_PROXY: localhost,127.0.0.1,::1,rankbridge,rankbridge-worker,egress-proxy,api-gateway
+      no_proxy: localhost,127.0.0.1,::1,rankbridge,rankbridge-worker,egress-proxy,api-gateway
     dns:
       - 172.31.250.2
-    ports:
-      - "127.0.0.1:8000:8000"
     volumes:
       - rankbridge-data:/data
     networks:
@@ -39,6 +37,33 @@ services:
     depends_on:
       egress-proxy:
         condition: service_healthy
+
+  api-gateway:
+    build: ./deploy/api-gateway
+    image: rankbridge-api-gateway:local
+    restart: unless-stopped
+    user: "33:33"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8000:8080"
+    networks:
+      - crawler-private
+      - api-ingress
+    depends_on:
+      rankbridge:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8080"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
 
   egress-proxy:
     build: ./deploy/egress-proxy
@@ -90,6 +115,11 @@ networks:
     ipam:
       config:
         - subnet: 172.31.250.0/24
+  # The ingress gateway needs host port publishing, but no outbound NAT.
+  api-ingress:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
   # Only the proxy is attached here and can open outbound connections.
   proxy-egress: {}
 
