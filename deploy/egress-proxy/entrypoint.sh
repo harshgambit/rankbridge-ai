@@ -31,7 +31,7 @@ for raw_host in ${RANKBRIDGE_API_EGRESS_ALLOWED_HOSTS:-}; do
             exit 1
             ;;
     esac
-    printf '.%s\n' "$host" >> "$allowed_file"
+    printf '%s\n.%s\n' "$host" "$host" >> "$allowed_file"
 done
 set +f
 IFS=$old_ifs
