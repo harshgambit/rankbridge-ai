@@ -568,3 +568,71 @@ def test_sqlite_progress_repository_persists_only_for_live_lease_owner(tmp_path)
         "pages_discovered": 15,
     }
     assert [row["stage"] for row in events] == ["queued", "starting", "crawling"]
+
+
+
+def test_worker_finalization_rolls_back_all_state_when_progress_event_fails(tmp_path):
+    import pytest
+
+    path = make_database(tmp_path)
+    job = claim_next_job(path, worker_id="finalize-rollback-worker", lease_seconds=30)
+    with api._connect(path) as db:
+        db.execute("""
+            CREATE TRIGGER reject_final_progress_event
+            BEFORE INSERT ON audit_progress_events
+            WHEN NEW.stage = 'completed'
+            BEGIN
+                SELECT RAISE(ABORT, 'final event rejected');
+            END
+        """)
+
+    with pytest.raises(Exception, match="final event rejected"):
+        _finish_success(
+            path, job["audit_id"], "finalize-rollback-worker",
+            AuditReport(target="https://example.com", pages_crawled=8).model_dump_json(),
+        )
+
+    with api._connect(path) as db:
+        audit = db.execute(
+            "SELECT status, report_json FROM audits WHERE id = ?", (job["audit_id"],)
+        ).fetchone()
+        queue = db.execute(
+            "SELECT status, worker_id FROM audit_queue WHERE audit_id = ?", (job["audit_id"],)
+        ).fetchone()
+        progress = db.execute(
+            "SELECT stage FROM audit_progress WHERE audit_id = ?", (job["audit_id"],)
+        ).fetchone()
+    assert audit["status"] == "running"
+    assert audit["report_json"] is None
+    assert queue["status"] == "running"
+    assert queue["worker_id"] == "finalize-rollback-worker"
+    assert progress["stage"] == "starting"
+
+
+def test_worker_finalization_repository_ignores_non_owner_and_expired_lease(tmp_path):
+    path = make_database(tmp_path)
+    job = claim_next_job(path, worker_id="finalize-owner", lease_seconds=30)
+    _finish_success(
+        path, job["audit_id"], "another-worker",
+        AuditReport(target="https://example.com", pages_crawled=50).model_dump_json(),
+    )
+    with api._connect(path) as db:
+        db.execute(
+            "UPDATE audit_queue SET lease_expires_at = ? WHERE audit_id = ?",
+            ("2000-01-01T00:00:00+00:00", job["audit_id"]),
+        )
+    _finish_success(
+        path, job["audit_id"], "finalize-owner",
+        AuditReport(target="https://example.com", pages_crawled=50).model_dump_json(),
+    )
+    with api._connect(path) as db:
+        audit = db.execute(
+            "SELECT status, report_json FROM audits WHERE id = ?", (job["audit_id"],)
+        ).fetchone()
+        queue = db.execute(
+            "SELECT status, worker_id FROM audit_queue WHERE audit_id = ?", (job["audit_id"],)
+        ).fetchone()
+    assert audit["status"] == "running"
+    assert audit["report_json"] is None
+    assert queue["status"] == "running"
+    assert queue["worker_id"] == "finalize-owner"
