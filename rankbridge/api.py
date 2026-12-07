@@ -3511,13 +3511,11 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             else f"user:{principal.actor_user_id}" if principal.actor_user_id
             else "operator"
         )
-        key_hash = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest() if idempotency_key else None
-        request_fingerprint = hashlib.sha256(
-            json.dumps(
-                {"project_id": project_id, "payload": payload.model_dump(mode="json")},
-                sort_keys=True, separators=(",", ":"),
-            ).encode("utf-8")
-        ).hexdigest()
+        from .sqlite_idempotency import fingerprint_audit_request, hash_idempotency_key
+        key_hash = hash_idempotency_key(idempotency_key)
+        request_fingerprint = fingerprint_audit_request(
+            project_id, payload.model_dump(mode="json")
+        )
         clause, params = project_filter(principal)
         with _connect(db_path) as db:
             # Serialize quota checks with queue insertion so concurrent requests
@@ -3530,14 +3528,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             if project is None:
                 raise HTTPException(status_code=404, detail="Project not found.")
             if key_hash is not None:
-                prior = db.execute(
-                    """SELECT i.request_hash, a.id, a.project_id, a.status, a.created_at,
-                              a.finished_at, a.report_json, a.error
-                       FROM audit_idempotency i
-                       JOIN audits a ON a.id = i.audit_id
-                       WHERE i.owner_scope = ? AND i.key_hash = ?""",
-                    (owner_scope, key_hash),
-                ).fetchone()
+                from .sqlite_idempotency import find_existing_audit
+                prior = find_existing_audit(db, owner_scope, key_hash)
                 if prior is not None:
                     if prior["request_hash"] != request_fingerprint:
                         raise HTTPException(
@@ -3611,11 +3603,9 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 (audit_id, created_at),
             )
             if key_hash is not None:
-                db.execute(
-                    """INSERT INTO audit_idempotency
-                       (owner_scope, key_hash, request_hash, audit_id, created_at)
-                       VALUES (?, ?, ?, ?, ?)""",
-                    (owner_scope, key_hash, request_fingerprint, audit_id, created_at),
+                from .sqlite_idempotency import store_audit_idempotency
+                store_audit_idempotency(
+                    db, owner_scope, key_hash, request_fingerprint, audit_id, created_at
                 )
             db.execute(
                 """INSERT INTO audit_progress_events
