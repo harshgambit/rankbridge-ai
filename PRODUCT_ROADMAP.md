@@ -77,7 +77,8 @@ encryption, consent, rate limits and integration tests using mocked providers.
 - [ ] Invitations and team management.
 - [x] Exact-host project ownership verification via one-time HTTPS well-known file challenge.
 - [x] DNS TXT verification as an alternative method.
-- [ ] Quotas, abuse controls, backups and deletion/export workflows.
+- [x] Single-node SQLite online backup, integrity check and guarded restore CLI.
+- [ ] Quotas, abuse controls, scheduled offsite backups, deletion/export workflows and hosted disaster recovery.
 
 **Security boundary:** the configured operator key remains a privileged
 all-tenant credential. The initial browser OIDC flow is self-hosted; hosted SaaS
@@ -103,7 +104,7 @@ remain required before public SaaS exposure.
 - [ ] Add dynamic per-workspace provider allowlists for hosted multi-tenant deployments and apply equivalent network policy to Kubernetes/other orchestration.
 - [x] Add CI coverage for loopback, link-local metadata, private/shared/reserved/documentation/multicast IPv4, loopback/link-local/private/documentation/multicast IPv6, and a synthetic hostname resolving to a private IP; run the matrix from both API and worker through Squid.
 - [ ] Validate time-varying DNS rebinding, IPv4/IPv6 and cloud-metadata protections in the production environment.
-- Observability, alerting, backups and disaster recovery.
+- Observability, alerting, scheduled offsite backups and disaster recovery.
 
 ## Phase 5 — Approval-controlled automation (restricted WordPress writes implemented)
 
