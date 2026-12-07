@@ -21,7 +21,7 @@ Heuristic audit scores and observed search-performance metrics remain separate.
 
 - Python crawler, sitemap/robots diagnostics and deterministic SEO/AEO checks.
 - JSON/HTML reports and vetted preview-only remediation proposals.
-- Self-hosted FastAPI + SQLite dashboard and process-local audit jobs.
+- Self-hosted FastAPI + SQLite dashboard and durable single-node audit worker queue.
 - Optional MCP server and manual Search Console CSV import.
 - Non-root Docker image, Docker Compose, persistent SQLite volume and health check.
 
@@ -91,7 +91,7 @@ remain required before public SaaS exposure.
 - [x] SQLite-backed durable audit queue with persisted crawl options, separate worker service, leases, crash recovery and up to three attempts.
 - [x] Fence expired worker leases: heartbeats cannot resurrect an expired lease, and stale workers cannot persist progress or finalize jobs.
 - [x] Per-tenant active queue limits, concurrent worker caps and rolling 30-day requested crawl-page budgets.
-- [ ] Redis-backed or managed queue for multi-host deployments and distributed locking.
+- [ ] PostgreSQL shared persistence and transactional `SKIP LOCKED` audit queue with DB-time leases and monotonic fencing tokens; SQLite remains the local single-node mode.
 - [x] Optional `Idempotency-Key` support for audit submissions: retries with the same tenant-scoped key and identical payload return the original audit; reusing a key with a different request returns 409.
 - [x] Tenant-scoped job cancellation for queued and running audits, including dashboard control and activity logging.
 - [x] Durable latest-state audit progress snapshots, tenant-scoped polling API and dashboard updates; last known counters survive expired-lease recovery.
