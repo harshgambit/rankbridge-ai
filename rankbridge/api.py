@@ -2908,6 +2908,26 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     db_path = database_path or os.getenv("RANKBRIDGE_DATABASE_PATH", "rankbridge.sqlite3")
     _initialize_database(db_path)
 
+    rate_limit_backend = os.getenv("RANKBRIDGE_RATE_LIMIT_BACKEND", "sqlite").strip().lower()
+    if rate_limit_backend not in {"sqlite", "redis"}:
+        raise RuntimeError("RANKBRIDGE_RATE_LIMIT_BACKEND must be either sqlite or redis.")
+    redis_client = None
+    redis_limiter = None
+    if rate_limit_backend == "redis":
+        redis_url = os.getenv("RANKBRIDGE_REDIS_URL", "").strip()
+        if not redis_url:
+            raise RuntimeError("RANKBRIDGE_REDIS_URL is required when Redis rate limiting is enabled.")
+        try:
+            import redis
+            from .redis_rate_limits import RedisRateLimiter
+        except ImportError as exc:
+            raise RuntimeError("Install RankBridge with the cloud extra to use Redis rate limiting.") from exc
+        redis_client = redis.Redis.from_url(
+            redis_url, socket_connect_timeout=3, socket_timeout=3,
+            health_check_interval=30, decode_responses=False,
+        )
+        redis_limiter = RedisRateLimiter(redis_client)
+
     app = FastAPI(
         title="RankBridge AI API",
         version="0.2.0",
@@ -2925,6 +2945,11 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     def require_operator_key_on_startup():
         if not configured_key or len(configured_key) < 24:
             raise RuntimeError("Set RANKBRIDGE_API_KEY to a random secret of at least 24 characters.")
+        if redis_client is not None:
+            try:
+                redis_client.ping()
+            except Exception as exc:
+                raise RuntimeError("Redis rate-limit backend is unavailable; refusing to start.") from exc
 
     def _rate_limit_value(name: str, default: int) -> int:
         try:
