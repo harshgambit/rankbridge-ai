@@ -1,15 +1,14 @@
 # Persistence schema catalog
 
-**Status:** cataloged from the current `main` branch after PR #68. This is a
-source inventory, not a PostgreSQL schema or a migration baseline. SQLite
+**Status:** cataloged from the current `main` branch after PR #70. SQLite schema initialization now has one authoritative entry point in `rankbridge/sqlite_schema.py`; this catalog remains a source inventory, not a PostgreSQL schema or a migration baseline. SQLite
 remains the only supported application database.
 
 ## Table ownership
 
-The current schema is created at runtime by several SQLite-specific modules.
-The active API schema initializer is the later `_initialize_database`
-definition in `rankbridge/api.py`; an earlier shadowed definition remains in
-the file and must not be treated as the active schema.
+The current schema is initialized at runtime by `rankbridge/sqlite_schema.py`,
+which coordinates SQLite-specific schema owners. `rankbridge.api` retains a
+compatibility import alias for application startup; duplicate shadowed API
+initializer definitions were removed in PR #70.
 
 | Owner | Tables | Notes |
 |---|---|---|
@@ -43,15 +42,13 @@ owned by another module.
 
 Before the first PostgreSQL revision is authored:
 
-1. Resolve the duplicate API initializer and establish one authoritative
-   schema definition without changing current SQLite startup behavior.
-2. Capture every table's full columns, defaults, nullability, primary keys,
+1. Capture every table's full columns, defaults, nullability, primary keys,
    foreign keys, unique constraints, checks and indexes from the active schema.
-3. Record cross-module initialization order and compatibility upgrades so a
+2. Record cross-module initialization order and compatibility upgrades so a
    fresh database and an existing SQLite database have a defined baseline.
-4. Design PostgreSQL types and constraints explicitly, including JSON payloads,
+3. Design PostgreSQL types and constraints explicitly, including JSON payloads,
    timestamps, boolean fields, tenant ownership and cascading relationships.
-5. Add Alembic only alongside a real, reviewed first revision and tests against
+4. Add Alembic only alongside a real, reviewed first revision and tests against
    a real PostgreSQL service. Do not ship an empty migration history or make
    the app select PostgreSQL before all repositories support it.
 
