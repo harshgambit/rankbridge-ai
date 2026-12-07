@@ -3873,13 +3873,13 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         from .bing_webmaster import get_bing_refresh_token
         now = _now()
         with _connect(db_path) as db:
+            db.execute("BEGIN IMMEDIATE")
             token = get_bing_refresh_token(
                 db, organization_id=principal.organization_id,
                 encryption_key=settings["encryption_key"],
             )
             if token is None:
                 raise HTTPException(status_code=404, detail="Bing Webmaster is not connected.")
-            db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
                 """SELECT id, enabled FROM bing_sync_schedules
                    WHERE organization_id = ? AND site_url = ?""",
@@ -3961,7 +3961,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         require_browser_principal(principal)
         require_scope(principal, "audits:write")
         now = _now()
+        settings = bing_settings()
+        from .bing_webmaster import get_bing_refresh_token
         with _connect(db_path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            token = get_bing_refresh_token(
+                db, organization_id=principal.organization_id,
+                encryption_key=settings["encryption_key"],
+            )
+            if token is None:
+                raise HTTPException(status_code=404, detail="Bing Webmaster is not connected.")
             active = db.execute(
                 "SELECT COUNT(*) FROM bing_sync_schedules WHERE organization_id = ? AND enabled = 1",
                 (principal.organization_id,),
