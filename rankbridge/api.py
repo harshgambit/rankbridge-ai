@@ -3734,7 +3734,11 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 "SELECT 1 FROM bing_connections WHERE organization_id = ?",
                 (principal.organization_id,),
             ).fetchone()
-        return {"connected": row is not None}
+        configured = all(os.getenv(name) for name in (
+            "RANKBRIDGE_BING_CLIENT_ID", "RANKBRIDGE_BING_CLIENT_SECRET",
+            "RANKBRIDGE_BING_REDIRECT_URI", "RANKBRIDGE_TOKEN_ENCRYPTION_KEY",
+        ))
+        return {"connected": row is not None, "configured": configured}
 
     @app.get("/v1/integrations/bing-webmaster/sites", dependencies=auth)
     def bing_sites(principal: RequestPrincipal = Depends(authenticate)):
