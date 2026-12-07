@@ -15,17 +15,14 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from .audit import AuditOptions, audit_site
+from .storage import connect_sqlite
 
 
 MAX_ATTEMPTS = 3
 
 
 def _connect(path: str) -> sqlite3.Connection:
-    db = sqlite3.connect(path, timeout=30.0)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA foreign_keys = ON")
-    db.execute("PRAGMA busy_timeout = 30000")
-    return db
+    return connect_sqlite(path, timeout=30.0, busy_timeout_ms=30000)
 
 
 def _now() -> str:
