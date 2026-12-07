@@ -3,14 +3,13 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import hmac
-import json
+import math
 import re
 import secrets
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlencode
 
 import httpx
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -263,9 +262,15 @@ def get_bing_user_sites(access_token: str) -> list[dict]:
 def _bing_date(value: object) -> str | None:
     if not isinstance(value, str):
         return None
-    match = re.fullmatch(r"/Date\((-?\d+)(?:[+-]\d{4})?\)/", value)
+    match = re.fullmatch(r"/Date\((-?\d+)([+-]\d{4})?\)/", value)
     if match:
-        return datetime.fromtimestamp(int(match.group(1)) / 1000, timezone.utc).date().isoformat()
+        stamp = datetime.fromtimestamp(int(match.group(1)) / 1000, timezone.utc)
+        offset = match.group(2)
+        if offset:
+            sign = 1 if offset[0] == "+" else -1
+            delta = timedelta(hours=int(offset[1:3]), minutes=int(offset[3:5]))
+            stamp += sign * delta
+        return stamp.date().isoformat()
     try:
         return datetime.fromisoformat(value.replace("Z", "+00:00")).date().isoformat()
     except ValueError:
@@ -299,7 +304,7 @@ def build_bing_traffic_report(
             impressions = float(item.get("Impressions", 0))
         except (TypeError, ValueError):
             continue
-        if clicks < 0 or impressions < 0:
+        if not all(math.isfinite(value) and value >= 0 for value in (clicks, impressions)):
             continue
         rows.append({"date": day, "clicks": clicks, "impressions": impressions})
         clicks_total += clicks
