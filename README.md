@@ -145,6 +145,21 @@ Audit jobs and their latest progress snapshots are persisted in SQLite. Run the 
 Tenant provisioning is available only through a trusted local operator shell. After verifying a user through your identity provider outside RankBridge, provision the organization and one-time API key with `rankbridge tenant-create --name "Acme" --identity-provider "https://issuer.example/" --external-subject "verified-subject"`. The command does not perform or verify login; never pass an unverified subject. It prints the raw API key once. Revoke it with `rankbridge tenant-key-revoke --organization-id ORG_ID --key-id KEY_ID`. Set `RANKBRIDGE_DATABASE_PATH` or pass `--database` so the CLI and API use the same database. Browser OIDC authorization-code login and opaque sessions are implemented as an opt-in self-hosted feature. Configure all OIDC values below before enabling it. Invitations, team management, password login and self-service organization creation are not implemented. The durable SQLite queue supports a dedicated worker and lease recovery, but remains single-node and does not provide distributed multi-host execution. This is **not production-ready hosted SaaS**. Before public deployment add verified identity onboarding, domain ownership checks, multi-host queue coordination, HTTPS, secret rotation, scheduled offsite backups, operational monitoring and an independent security review. The current SQLite deployment includes organization-scoped API rate limits and audit-submission throttles, but a multi-host deployment needs a shared Redis-backed limiter. Bind to localhost for local use.
 
 
+### Export SQLite schema metadata
+
+To inspect the database structure before planning migrations, export a
+read-only schema snapshot:
+
+```powershell
+python scripts/export_sqlite_schema.py .\\data\\rankbridge.sqlite3 > .\\schema-snapshot.json
+```
+
+The JSON includes table definitions, columns, foreign keys, indexes, views,
+triggers and integrity results. It contains schema metadata, not application
+rows. The database must already exist; the exporter never initializes or
+modifies it. Review [the persistence schema catalog](docs/architecture/persistence-schema-catalog.md)
+for how to use the snapshot during migration preparation.
+
 ### SQLite backup, restore and integrity checks
 
 RankBridge includes database maintenance commands for the self-hosted SQLite deployment:

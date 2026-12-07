@@ -38,6 +38,29 @@ owned by another module.
   connection but do not own additional independently initialized tables;
   the worker queue tables are initialized by the API schema.
 
+## Capturing a schema snapshot
+
+After creating or selecting a SQLite database, export its schema metadata from
+the repository root:
+
+```powershell
+python scripts/export_sqlite_schema.py .\\data\\rankbridge.sqlite3 > .\\schema-snapshot.json
+```
+
+The exporter opens the database in SQLite read-only mode. It records table DDL,
+column metadata (including hidden/generated-column flags), foreign keys,
+indexes and indexed columns, views, triggers, `PRAGMA user_version`, integrity
+results and foreign-key violations. It does not export application rows.
+
+The output is deterministic for an unchanged schema and can be reviewed or
+compared in version control. Treat snapshots as potentially sensitive
+operational metadata: custom object names and DDL may reveal implementation
+details. A snapshot is evidence for migration design, not a migration script
+or proof that two databases contain equivalent application data.
+
+The exporter returns exit code 2 when SQLite's integrity check is not clean
+and exit code 3 when foreign-key violations are present.
+
 ## Migration preparation requirements
 
 Before the first PostgreSQL revision is authored:
