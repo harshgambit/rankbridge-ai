@@ -50,7 +50,8 @@ services:
     volumes:
       - rankbridge-rate-limit-data:/data
     networks:
-      - crawler-private
+      crawler-private:
+        ipv4_address: 172.31.250.3
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
