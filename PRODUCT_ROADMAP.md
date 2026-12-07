@@ -90,7 +90,8 @@ remain required before public SaaS exposure.
 
 - [x] SQLite-backed durable audit queue with persisted crawl options, separate worker service, leases, crash recovery and up to three attempts.
 - [x] Per-tenant active queue limits, concurrent worker caps and rolling 30-day requested crawl-page budgets.
-- [ ] Redis-backed or managed queue for multi-host deployments, idempotency keys and distributed locking.
+- [ ] Redis-backed or managed queue for multi-host deployments and distributed locking.
+- [x] Optional `Idempotency-Key` support for audit submissions: retries with the same tenant-scoped key and identical payload return the original audit; reusing a key with a different request returns 409.
 - [x] Tenant-scoped job cancellation for queued and running audits, including dashboard control and activity logging.
 - [x] Durable latest-state audit progress snapshots, tenant-scoped polling API and dashboard updates; last known counters survive expired-lease recovery.
 - [x] Configurable audit and tenant activity retention with bounded daily pruning; active jobs and audits tied to WordPress review history are protected.
