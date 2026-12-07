@@ -50,7 +50,7 @@ jobs:
             docker compose down --volumes
             exit 1
           fi
-          # DNS remains available to the worker, but direct public TCP egress does not.
+          # DNS is relayed through the dual-homed proxy; direct public TCP egress is blocked.
           docker compose exec --no-TTY rankbridge-worker python - <<'PY'
           import socket
           import httpx
@@ -71,9 +71,9 @@ jobs:
           )
           assert public.status_code == 200, public.status_code
 
-          # The proxy still denies destinations on the private Compose network.
+          # The proxy must deny even its own private-network address as a destination.
           private = httpx.get(
-              "http://rankbridge:8000/health",
+              "http://172.31.250.2:3128",
               proxy="http://egress-proxy:3128",
               timeout=5,
           )
