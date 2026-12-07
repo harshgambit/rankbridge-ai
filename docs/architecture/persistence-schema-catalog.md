@@ -21,7 +21,7 @@ the file and must not be treated as the active schema.
 | `rankbridge/wordpress.py` | `wordpress_connections`, `wordpress_post_locks` | WordPress credentials and per-post write coordination. The initializer adds the `write_enabled` compatibility column to `wordpress_connections`. |
 
 The API table list above contains 13 tables; the module-owned lists contain a
-further 18 tables. This count excludes indexes and columns added to tables
+further 17 tables (30 tables total). This count excludes indexes and columns added to tables
 owned by another module.
 
 ## Cross-module schema dependencies
