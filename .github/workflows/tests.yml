@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: cp .env.example .env
       - run: docker compose config --quiet
-      - name: Smoke test API, worker and SSRF-blocking egress proxy
+      - name: Smoke test API, isolated worker and controlled egress proxy
         run: |
           docker compose up --detach --build
           healthy=false
@@ -50,8 +50,35 @@ jobs:
             docker compose down --volumes
             exit 1
           fi
-          # The proxy must refuse a request targeting another private Compose service.
-          docker compose exec --no-TTY rankbridge-worker python -c "import httpx; r=httpx.get('http://rankbridge:8000/health', proxy='http://egress-proxy:3128', timeout=5); assert r.status_code == 403, f'proxy failed to block private destination: {r.status_code}'"
+          # DNS remains available to the worker, but direct public TCP egress does not.
+          docker compose exec --no-TTY rankbridge-worker python - <<'PY'
+          import socket
+          import httpx
+
+          socket.getaddrinfo("example.com", 443)
+          try:
+              socket.create_connection(("1.1.1.1", 443), timeout=2)
+          except OSError:
+              pass
+          else:
+              raise AssertionError("worker unexpectedly has direct public egress")
+
+          # Public web traffic succeeds only through the approved proxy.
+          public = httpx.get(
+              "https://example.com",
+              proxy="http://egress-proxy:3128",
+              timeout=10,
+          )
+          assert public.status_code == 200, public.status_code
+
+          # The proxy still denies destinations on the private Compose network.
+          private = httpx.get(
+              "http://rankbridge:8000/health",
+              proxy="http://egress-proxy:3128",
+              timeout=5,
+          )
+          assert private.status_code == 403, private.status_code
+          PY
           docker compose down --volumes
 
   dashboard-js-check:
