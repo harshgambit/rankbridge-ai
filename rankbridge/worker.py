@@ -486,6 +486,8 @@ def prune_retained_data(
 
 def run_worker() -> None:
     """Run the persistent worker loop until the process is stopped."""
+    from .egress import validate_application_egress_configuration
+    validate_application_egress_configuration()
     db_path = os.getenv("RANKBRIDGE_DATABASE_PATH", "rankbridge.sqlite3")
     worker_id = "worker-" + uuid.uuid4().hex
     poll_seconds = max(0.2, float(os.getenv("RANKBRIDGE_WORKER_POLL_SECONDS", "2")))
