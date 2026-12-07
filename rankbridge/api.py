@@ -2747,6 +2747,8 @@ def _initialize_database(db_path: str) -> None:
         initialize_tenant_schema(db)
         initialize_browser_auth_schema(db)
         initialize_gsc_schema(db)
+        from .bing_webmaster import initialize_bing_schema
+        initialize_bing_schema(db)
         initialize_wordpress_schema(db)
         db.execute("""
             CREATE TABLE IF NOT EXISTS wordpress_drafts (
