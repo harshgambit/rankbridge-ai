@@ -87,6 +87,17 @@ def initialize_tenant_schema(db: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_tenant_events_org_created
             ON tenant_audit_events(organization_id, created_at DESC);
+        CREATE TABLE IF NOT EXISTS api_rate_limits (
+            subject_type TEXT NOT NULL,
+            subject_id TEXT NOT NULL,
+            bucket TEXT NOT NULL,
+            window_start INTEGER NOT NULL,
+            request_count INTEGER NOT NULL CHECK(request_count >= 0),
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (subject_type, subject_id, bucket, window_start)
+        );
+        CREATE INDEX IF NOT EXISTS idx_api_rate_limits_window
+            ON api_rate_limits(window_start);
     """)
     columns = {
         row["name"] for row in db.execute("PRAGMA table_info(projects)").fetchall()
