@@ -25,9 +25,10 @@ The self-hosted API requires a random `RANKBRIDGE_API_KEY` of at least 24 charac
 ## Controlled application egress
 
 - `RANKBRIDGE_EGRESS_PROXY`: HTTP(S) proxy URL used for crawler robots, sitemap and page requests.
+- `RANKBRIDGE_API_EGRESS_PROXY`: optional separate HTTP(S) proxy for API/worker integrations; when omitted, the application falls back to `RANKBRIDGE_EGRESS_PROXY`.
 - `RANKBRIDGE_REQUIRE_EGRESS_PROXY=true`: fail closed if no valid proxy URL or matching HTTPX/urllib proxy environment is configured.
 - Docker Compose builds the reference Squid/DNS relay from `deploy/egress-proxy`; crawler requests use `http://egress-proxy:3128`, while API and worker HTTPX/urllib integrations use the restricted `http://egress-proxy:3129` listener.
-- API and worker set matching uppercase/lowercase HTTP(S) proxy variables so HTTPX and urllib integrations use Squid. `NO_PROXY` contains only loopback hosts; internal service names are not exempted from proxying.
+- API and worker set matching uppercase/lowercase HTTP(S) proxy variables to `RANKBRIDGE_API_EGRESS_PROXY` so HTTPX and urllib integrations use the restricted Squid listener. `NO_PROXY` contains only loopback hosts; internal service names are not exempted from proxying.
 - API and worker validate required proxy settings at process startup. The worker's scheduled Search Console and Bing syncs therefore use the same controlled egress as crawler jobs.
 - AI endpoint configuration allows HTTP only for exact loopback hosts in local development; hosted proxy-required mode requires a publicly resolving HTTPS endpoint.
 - OIDC issuer, JWKS, authorization, token and redirect endpoints must be absolute HTTPS URLs with valid ports/hosts and no userinfo, fragments, loopback or non-public literal IPs.
