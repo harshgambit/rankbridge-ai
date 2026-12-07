@@ -1,6 +1,7 @@
 import sqlite3
 
 from rankbridge.sqlite_schema import initialize_database
+from rankbridge.storage import connect_sqlite
 
 
 def _table_names(db: sqlite3.Connection) -> set[str]:
@@ -18,8 +19,7 @@ def test_fresh_schema_initialization_is_complete_and_idempotent(tmp_path):
     initialize_database(database_path)
     initialize_database(database_path)
 
-    with sqlite3.connect(database_path) as raw_db:
-        raw_db.row_factory = sqlite3.Row
+    with connect_sqlite(database_path) as raw_db:
         tables = _table_names(raw_db)
         assert {
             "projects",
