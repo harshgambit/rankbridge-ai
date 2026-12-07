@@ -67,13 +67,10 @@ jobs:
           else:
               raise AssertionError("API unexpectedly has direct public egress")
 
-          # HTTPX uses the configured HTTPS_PROXY environment variable.
           public = httpx.get("https://example.com", timeout=10)
           assert public.status_code == 200, public.status_code
-
-          private = httpx.get("http://172.31.250.2:3128", timeout=5)
-          assert private.status_code == 403, private.status_code
           PY
+          docker compose exec --no-TTY rankbridge python scripts/verify_proxy_policy.py
           docker compose exec --no-TTY rankbridge-worker python - <<'PY'
           import socket
           import httpx
@@ -92,14 +89,8 @@ jobs:
               timeout=10,
           )
           assert public.status_code == 200, public.status_code
-
-          private = httpx.get(
-              "http://172.31.250.2:3128",
-              proxy="http://egress-proxy:3128",
-              timeout=5,
-          )
-          assert private.status_code == 403, private.status_code
           PY
+          docker compose exec --no-TTY rankbridge-worker python scripts/verify_proxy_policy.py
           docker compose down --volumes
 
   dashboard-js-check:
