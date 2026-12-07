@@ -33,6 +33,8 @@ def test_fresh_schema_initialization_is_complete_and_idempotent(tmp_path):
             "users",
             "memberships",
             "tenant_api_keys",
+            "tenant_audit_events",
+            "api_rate_limits",
             "oidc_login_transactions",
             "browser_sessions",
             "gsc_oauth_states",
@@ -44,6 +46,7 @@ def test_fresh_schema_initialization_is_complete_and_idempotent(tmp_path):
             "bing_syncs",
             "bing_sync_schedules",
             "wordpress_connections",
+            "wordpress_post_locks",
             "wordpress_drafts",
             "wordpress_draft_executions",
             "fix_decisions",
@@ -55,6 +58,22 @@ def test_fresh_schema_initialization_is_complete_and_idempotent(tmp_path):
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'domain_verifications'"
         ).fetchone()["sql"]
         assert "'dns_txt'" in domain_sql
+        indexes = {
+            row["name"]
+            for row in raw_db.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'index'"
+            )
+        }
+        assert {
+            "idx_audits_project_created",
+            "idx_audit_queue_status_created",
+            "idx_audit_idempotency_created",
+            "idx_audit_progress_events_audit_id",
+            "idx_domain_verifications_project",
+            "idx_tenant_audit_events_org_created",
+            "idx_wordpress_post_locks_expires",
+        } <= indexes
+        assert raw_db.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
 def test_schema_upgrade_preserves_legacy_verification_and_adds_cancel_flag(tmp_path):
