@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -31,6 +31,7 @@ from .browser_auth import initialize_browser_auth_schema
 from .crawler import validate_public_url
 from .models import AuditReport
 from .tenancy import authenticate_tenant_api_key, create_organization, initialize_tenant_schema
+from .rate_limits import RateLimitExceeded, consume_rate_limit
 from .visibility import build_visibility_report
 from .google_search_console import initialize_gsc_schema
 from .fixes import build_fix_plan
@@ -2900,8 +2901,80 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         if not configured_key or len(configured_key) < 24:
             raise RuntimeError("Set RANKBRIDGE_API_KEY to a random secret of at least 24 characters.")
 
+    def _rate_limit_value(name: str, default: int) -> int:
+        try:
+            value = int(os.getenv(name, str(default)))
+        except ValueError as exc:
+            raise RuntimeError(f"{name} must be a positive integer.") from exc
+        if value < 1:
+            raise RuntimeError(f"{name} must be a positive integer.")
+        return value
+
+    def _apply_request_rate_limits(
+        principal: RequestPrincipal, request: Request, response: Response
+    ) -> None:
+        subject_type = "operator" if principal.operator else "organization"
+        subject_id = "operator" if principal.operator else (
+            principal.organization_id or principal.actor_user_id
+        )
+        if not subject_id:
+            raise HTTPException(status_code=401, detail="Authenticated identity is missing.")
+
+        if principal.operator:
+            per_minute = _rate_limit_value("RANKBRIDGE_OPERATOR_API_RATE_LIMIT_PER_MINUTE", 600)
+            audit_hourly = _rate_limit_value("RANKBRIDGE_OPERATOR_AUDIT_SUBMISSIONS_PER_HOUR", 120)
+        else:
+            per_minute = _rate_limit_value("RANKBRIDGE_API_RATE_LIMIT_PER_MINUTE", 120)
+            audit_hourly = _rate_limit_value("RANKBRIDGE_AUDIT_SUBMISSIONS_PER_HOUR", 30)
+
+        def rate_limited(exc: RateLimitExceeded) -> HTTPException:
+            return HTTPException(
+                status_code=429,
+                detail="API request rate limit exceeded. Retry after the indicated delay.",
+                headers={
+                    "Retry-After": str(exc.retry_after),
+                    "X-RateLimit-Limit": str(exc.limit),
+                    "X-RateLimit-Remaining": "0",
+                    "X-RateLimit-Reset": str(exc.reset_at),
+                },
+            )
+
+        with _connect(db_path) as db:
+            try:
+                state = consume_rate_limit(
+                    db,
+                    subject_type=subject_type,
+                    subject_id=subject_id,
+                    bucket="api/minute",
+                    limit=per_minute,
+                    window_seconds=60,
+                )
+            except RateLimitExceeded as exc:
+                raise rate_limited(exc) from exc
+
+            response.headers["X-RateLimit-Limit"] = str(state.limit)
+            response.headers["X-RateLimit-Remaining"] = str(state.remaining)
+            response.headers["X-RateLimit-Reset"] = str(state.reset_at)
+
+            if request.method == "POST" and request.url.path.rstrip("/").endswith("/audits"):
+                try:
+                    audit_state = consume_rate_limit(
+                        db,
+                        subject_type=subject_type,
+                        subject_id=subject_id,
+                        bucket="audits/hour",
+                        limit=audit_hourly,
+                        window_seconds=3600,
+                    )
+                except RateLimitExceeded as exc:
+                    raise rate_limited(exc) from exc
+                response.headers["X-Audit-RateLimit-Limit"] = str(audit_state.limit)
+                response.headers["X-Audit-RateLimit-Remaining"] = str(audit_state.remaining)
+                response.headers["X-Audit-RateLimit-Reset"] = str(audit_state.reset_at)
+
     def authenticate(
         request: Request,
+        response: Response,
         authorization: str | None = Header(default=None),
         cookie_header: str | None = Header(default=None, alias="Cookie"),
         csrf_header: str | None = Header(default=None, alias="X-CSRF-Token"),
@@ -2911,15 +2984,19 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         if authorization and authorization.startswith("Bearer "):
             supplied = authorization[7:]
             if configured_key and hmac.compare_digest(supplied, configured_key):
-                return RequestPrincipal(organization_id=None, scopes=ALL_SCOPES, operator=True)
+                principal = RequestPrincipal(organization_id=None, scopes=ALL_SCOPES, operator=True)
+                _apply_request_rate_limits(principal, request, response)
+                return principal
             with _connect(db_path) as db:
                 tenant_key = authenticate_tenant_api_key(db, supplied)
             if tenant_key is not None:
-                return RequestPrincipal(
+                principal = RequestPrincipal(
                     organization_id=tenant_key.organization_id,
                     scopes=tenant_key.scopes,
                     key_id=tenant_key.key_id,
                 )
+                _apply_request_rate_limits(principal, request, response)
+                return principal
         from http.cookies import SimpleCookie
         from .browser_auth import authenticate_browser_session, verify_session_csrf
         cookie = SimpleCookie()
@@ -2946,11 +3023,13 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                             db, session_id=session.session_id, csrf_token=csrf_header,
                         )):
                     raise HTTPException(status_code=403, detail="CSRF token is invalid.")
-        return RequestPrincipal(
+        principal = RequestPrincipal(
             organization_id=session.organization_id,
             scopes=ALL_SCOPES,
             actor_user_id=session.user_id,
         )
+        _apply_request_rate_limits(principal, request, response)
+        return principal
 
     def require_scope(principal: RequestPrincipal, scope: str) -> None:
         if scope not in principal.scopes:

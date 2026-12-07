@@ -44,3 +44,8 @@ The self-hosted API requires a random `RANKBRIDGE_API_KEY` of at least 24 charac
 ## Database backups
 
 The `rankbridge db-backup` command uses SQLite's online backup API, checks integrity before publishing the file, writes through a temporary file and restricts permissions to the owner where supported. Backup files contain tenant data and encrypted integration credentials; encrypt them at rest and in transit, restrict access, store copies off-host and apply a retention policy. The `db-restore` command verifies the source before replacing a target, but operators must stop the API and worker before restoring the live database. Scheduled offsite backups, tested disaster recovery and hosted retention controls are not provided by these CLI commands.
+
+
+## API rate limits
+
+Authenticated API requests are limited per organization in the single-node SQLite database. Defaults are 120 requests per minute per organization and 600 per minute for the trusted operator key. Audit submissions have a separate hourly limit (30 per organization, 120 for the operator). Responses include `429 Too Many Requests`, `Retry-After` and rate-limit headers. The unauthenticated health endpoint is exempt. These fixed-window counters are shared across API processes using the same SQLite database, but they are not a multi-host distributed limiter; hosted multi-node deployments should use a shared Redis-backed limiter.
