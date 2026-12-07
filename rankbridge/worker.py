@@ -16,7 +16,6 @@ from typing import Callable
 
 from .audit import AuditOptions, audit_site
 from .storage import connect_sqlite
-from .sqlite_queue import MAX_ATTEMPTS
 
 
 MAX_ATTEMPTS = 3
