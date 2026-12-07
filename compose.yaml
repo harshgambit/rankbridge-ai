@@ -10,10 +10,22 @@ services:
       RANKBRIDGE_PORT: 8000
       RANKBRIDGE_DATABASE_PATH: /data/rankbridge.sqlite3
       RANKBRIDGE_COOKIE_SECURE: "true"
+      RANKBRIDGE_EGRESS_PROXY: http://egress-proxy:3128
+      RANKBRIDGE_REQUIRE_EGRESS_PROXY: "true"
+      HTTP_PROXY: http://egress-proxy:3128
+      HTTPS_PROXY: http://egress-proxy:3128
+      http_proxy: http://egress-proxy:3128
+      https_proxy: http://egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1,::1,rankbridge,rankbridge-worker,egress-proxy
+      no_proxy: localhost,127.0.0.1,::1,rankbridge,rankbridge-worker,egress-proxy
+    dns:
+      - 172.31.250.2
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
       - rankbridge-data:/data
+    networks:
+      - crawler-private
     healthcheck:
       test:
         - CMD
@@ -24,13 +36,16 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
 
   egress-proxy:
     build: ./deploy/egress-proxy
     image: rankbridge-egress-proxy:local
     restart: unless-stopped
-    # The proxy bridges the isolated worker network to the outbound network.
-    # It relays DNS to the worker but does not publish either service port.
+    # The proxy bridges the isolated app network to outbound connectivity.
+    # It relays DNS to app services but does not publish either service port.
     networks:
       crawler-private:
         ipv4_address: 172.31.250.2
@@ -69,7 +84,7 @@ services:
         condition: service_healthy
 
 networks:
-  # No default route: the worker can only reach the proxy on this network.
+  # Neither API nor worker has a default route; all public HTTP(S) goes via Squid.
   crawler-private:
     internal: true
     ipam:
