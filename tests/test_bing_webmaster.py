@@ -365,6 +365,12 @@ def test_bing_schedule_api_enforces_workspace_cap_and_disconnect_pauses(tmp_path
         headers={"X-CSRF-Token": session.csrf_token},
     )
     assert resume.status_code == 429
+    deleted = client.delete(
+        f"/v1/integrations/bing-webmaster/schedules/{second.json()['id']}",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert deleted.status_code == 204
 
     disconnected = client.delete(
         "/v1/integrations/bing-webmaster",
