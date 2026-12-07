@@ -96,7 +96,7 @@ remain required before public SaaS exposure.
 - [x] Route crawler robots, sitemap and page requests through an operator-controlled egress proxy; fail closed when the proxy is required but missing.
 - [x] Add a Compose-managed Squid proxy with non-public destination ACLs, restricted web ports, an unpublished listener and a CI check proving private-service access is denied through the proxy.
 - [x] Isolate the Compose worker on an internal-only network with no default route; the Squid sidecar relays DNS and is the only service with outbound network access. CI verifies DNS resolution, blocked direct worker egress, successful proxied public HTTPS and private-destination denial.
-- [x] Isolate the Compose API and worker on an internal-only network; API HTTPX/urllib traffic and worker crawler traffic use Squid, while the proxy/DNS relay is the only service with outbound network access. CI verifies direct egress is blocked from both app containers and public HTTPS works through the proxy.
+- [x] Isolate the Compose API and worker on an internal-only network; API HTTPX/urllib traffic and worker crawler traffic use Squid. Add a loopback-published Nginx ingress gateway on a no-masquerade bridge. CI verifies app direct egress is blocked, public HTTPS works through the proxy, and the gateway remains reachable without direct public egress.
 - [ ] Apply equivalent network policy to Kubernetes/other orchestration and add provider-specific destination allowlists for API integrations.
 - [ ] Validate DNS rebinding, IPv4/IPv6 and cloud-metadata protections in the production environment.
 - Observability, alerting, backups and disaster recovery.
