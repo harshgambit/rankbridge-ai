@@ -60,7 +60,6 @@ def initialize_bing_schema(db: sqlite3.Connection) -> None:
             id TEXT PRIMARY KEY,
             organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
             site_url TEXT NOT NULL,
-            row_limit INTEGER NOT NULL DEFAULT 1000 CHECK(row_limit BETWEEN 1 AND 25000),
             lookback_days INTEGER NOT NULL CHECK(lookback_days BETWEEN 7 AND 90),
             frequency_hours INTEGER NOT NULL CHECK(frequency_hours BETWEEN 6 AND 168),
             enabled INTEGER NOT NULL DEFAULT 1,
