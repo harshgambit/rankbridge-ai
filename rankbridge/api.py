@@ -646,9 +646,31 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     )
     def create_audit(
         project_id: str, payload: AuditCreate, background: BackgroundTasks,
+        request: Request,
         principal: RequestPrincipal = Depends(authenticate),
     ):
         require_scope(principal, "audits:write")
+        idempotency_key = request.headers.get("Idempotency-Key", "").strip()
+        if idempotency_key and (
+            len(idempotency_key) > 128
+            or any(ord(char) < 33 or ord(char) > 126 for char in idempotency_key)
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Idempotency-Key must be 1-128 visible ASCII characters.",
+            )
+        owner_scope = (
+            f"organization:{principal.organization_id}" if principal.organization_id
+            else f"user:{principal.actor_user_id}" if principal.actor_user_id
+            else "operator"
+        )
+        key_hash = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest() if idempotency_key else None
+        request_fingerprint = hashlib.sha256(
+            json.dumps(
+                {"project_id": project_id, "payload": payload.model_dump(mode="json")},
+                sort_keys=True, separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
         clause, params = project_filter(principal)
         with _connect(db_path) as db:
             # Serialize quota checks with queue insertion so concurrent requests
@@ -660,6 +682,28 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             ).fetchone()
             if project is None:
                 raise HTTPException(status_code=404, detail="Project not found.")
+            if key_hash is not None:
+                prior = db.execute(
+                    """SELECT i.request_hash, a.id, a.project_id, a.status, a.created_at,
+                              a.finished_at, a.report_json, a.error
+                       FROM audit_idempotency i
+                       JOIN audits a ON a.id = i.audit_id
+                       WHERE i.owner_scope = ? AND i.key_hash = ?""",
+                    (owner_scope, key_hash),
+                ).fetchone()
+                if prior is not None:
+                    if prior["request_hash"] != request_fingerprint:
+                        raise HTTPException(
+                            status_code=409,
+                            detail="This Idempotency-Key was already used with a different audit request.",
+                        )
+                    return AuditRead(
+                        id=prior["id"], project_id=prior["project_id"],
+                        status=_audit_public_state(prior["status"], prior["error"])[0],
+                        created_at=prior["created_at"], finished_at=prior["finished_at"],
+                        report=json.loads(prior["report_json"]) if prior["report_json"] else None,
+                        error=_audit_public_state(prior["status"], prior["error"])[1],
+                    )
             global_active = db.execute(
                 "SELECT COUNT(*) FROM audits WHERE status IN ('queued', 'running')"
             ).fetchone()[0]
@@ -2699,6 +2743,16 @@ def _initialize_database(db_path: str) -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_audit_queue_status_created
                 ON audit_queue(status, created_at ASC);
+            CREATE TABLE IF NOT EXISTS audit_idempotency (
+                owner_scope TEXT NOT NULL,
+                key_hash TEXT NOT NULL,
+                request_hash TEXT NOT NULL,
+                audit_id TEXT NOT NULL REFERENCES audits(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (owner_scope, key_hash)
+            );
+            CREATE INDEX IF NOT EXISTS idx_audit_idempotency_created
+                ON audit_idempotency(created_at);
             CREATE TABLE IF NOT EXISTS audit_progress (
                 audit_id TEXT PRIMARY KEY REFERENCES audits(id) ON DELETE CASCADE,
                 stage TEXT NOT NULL DEFAULT 'queued',
@@ -3514,6 +3568,13 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                    VALUES (?, 'queued', 0, 0, NULL, ?)""",
                 (audit_id, created_at),
             )
+            if key_hash is not None:
+                db.execute(
+                    """INSERT INTO audit_idempotency
+                       (owner_scope, key_hash, request_hash, audit_id, created_at)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (owner_scope, key_hash, request_fingerprint, audit_id, created_at),
+                )
             db.execute(
                 """INSERT INTO audit_progress_events
                    (audit_id, stage, pages_crawled, pages_skipped, pages_discovered, created_at)
