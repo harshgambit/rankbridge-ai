@@ -10,6 +10,8 @@ services:
       RANKBRIDGE_PORT: 8000
       RANKBRIDGE_DATABASE_PATH: /data/rankbridge.sqlite3
       RANKBRIDGE_COOKIE_SECURE: "true"
+      RANKBRIDGE_RATE_LIMIT_BACKEND: redis
+      RANKBRIDGE_REDIS_URL: redis://rate-limit-redis:6379/0
       RANKBRIDGE_EGRESS_PROXY: http://egress-proxy:3128
       RANKBRIDGE_API_EGRESS_PROXY: http://egress-proxy:3129
       RANKBRIDGE_REQUIRE_EGRESS_PROXY: "true"
@@ -38,6 +40,23 @@ services:
     depends_on:
       egress-proxy:
         condition: service_healthy
+      rate-limit-redis:
+        condition: service_healthy
+
+  rate-limit-redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1000"]
+    volumes:
+      - rankbridge-rate-limit-data:/data
+    networks:
+      crawler-private:
+        ipv4_address: 172.31.250.3
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
   api-gateway:
     build: ./deploy/api-gateway
@@ -134,3 +153,4 @@ networks:
 
 volumes:
   rankbridge-data:
+  rankbridge-rate-limit-data:

@@ -103,7 +103,7 @@ remain required before public SaaS exposure.
 - [x] Validate configured AI and OIDC endpoint authorities: reject malformed URLs, credentials, fragments, loopback/private literal addresses and insecure schemes; allow plain-HTTP AI endpoints only for exact loopback hosts in local development.
 - [x] Split Squid into a public-web crawler listener and a provider-only API listener; enforce built-in Google/Bing/Microsoft/OpenAI/Anthropic/Azure OpenAI/WordPress.com domains plus validated operator-configured hostnames. CI verifies allowed provider/custom domains and denies unrelated public domains from both API and worker.
 - [ ] Add dynamic per-workspace provider allowlists for hosted multi-tenant deployments and apply equivalent network policy to Kubernetes/other orchestration.
-- [ ] Replace SQLite fixed-window rate limits with a shared Redis-backed limiter for multi-host deployments.
+- [x] Add an optional Redis-backed atomic fixed-window limiter for shared API/audit quotas across API processes; Compose runs a private persistent Redis service, while local development retains SQLite.
 - [x] Add CI coverage for loopback, link-local metadata, private/shared/reserved/documentation/multicast IPv4, loopback/link-local/private/documentation/multicast IPv6, and a synthetic hostname resolving to a private IP; run the matrix from both API and worker through Squid.
 - [ ] Validate time-varying DNS rebinding, IPv4/IPv6 and cloud-metadata protections in the production environment.
 - Observability, alerting, scheduled offsite backups and disaster recovery.
