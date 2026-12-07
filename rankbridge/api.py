@@ -260,8 +260,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
 
     @app.on_event("startup")
     def require_operator_key_on_startup():
-        if not configured_key or len(configured_key) < 24:
-            raise RuntimeError("Set RANKBRIDGE_API_KEY to a random secret of at least 24 characters.")
+        if operator_key_enabled and (not configured_key or len(configured_key) < 24):
+            raise RuntimeError("Set RANKBRIDGE_API_KEY to a random secret of at least 24 characters, or disable operator-key authentication explicitly.")
         if redis_client is not None:
             try:
                 redis_client.ping()
@@ -2501,7 +2501,16 @@ def _now() -> str:
 def create_app(*, api_key: str | None = None, database_path: str | None = None) -> FastAPI:
     from .egress import validate_application_egress_configuration
     validate_application_egress_configuration()
-    configured_key = api_key if api_key is not None else os.getenv("RANKBRIDGE_API_KEY")
+    operator_key_setting = os.getenv("RANKBRIDGE_OPERATOR_KEY_ENABLED", "true").strip().lower()
+    if operator_key_setting in {"1", "true", "yes", "on"}:
+        operator_key_enabled = True
+    elif operator_key_setting in {"0", "false", "no", "off"}:
+        operator_key_enabled = False
+    else:
+        raise RuntimeError("RANKBRIDGE_OPERATOR_KEY_ENABLED must be a boolean value.")
+    configured_key = (
+        api_key if api_key is not None else os.getenv("RANKBRIDGE_API_KEY")
+    ) if operator_key_enabled else None
     if configured_key is not None and len(configured_key) < 24:
         raise RuntimeError("RANKBRIDGE_API_KEY must contain at least 24 characters.")
     db_path = database_path or os.getenv("RANKBRIDGE_DATABASE_PATH", "rankbridge.sqlite3")
