@@ -60,6 +60,7 @@ jobs:
           import os
 
           proxy = "http://egress-proxy:3129"
+          assert os.environ["RANKBRIDGE_API_EGRESS_PROXY"] == proxy
           assert os.environ["HTTPS_PROXY"] == proxy
           assert os.environ["HTTP_PROXY"] == proxy
           assert os.environ["https_proxy"] == proxy
@@ -84,6 +85,7 @@ jobs:
           import os
 
           proxy = "http://egress-proxy:3129"
+          assert os.environ["RANKBRIDGE_API_EGRESS_PROXY"] == proxy
           assert os.environ["HTTPS_PROXY"] == proxy
           assert os.environ["HTTP_PROXY"] == proxy
           assert os.environ["https_proxy"] == proxy
