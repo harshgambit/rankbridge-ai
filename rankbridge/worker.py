@@ -411,13 +411,16 @@ def process_next_job(
     heartbeat.start()
     try:
         if audit_function is audit_site:
+            def persist_snapshot(snapshot: dict) -> None:
+                if lease_lost.is_set():
+                    raise RuntimeError("Worker lease lost.")
+                _persist_progress(db_path, job["audit_id"], worker, snapshot)
+                if lease_lost.is_set():
+                    raise RuntimeError("Worker lease lost.")
+
             report = audit_function(
                 job["target"], job["options"],
-                progress_callback=lambda snapshot: (
-                    (_ for _ in ()).throw(RuntimeError("Worker lease lost."))
-                    if lease_lost.is_set()
-                    else _persist_progress(db_path, job["audit_id"], worker, snapshot)
-                ),
+                progress_callback=persist_snapshot,
             )
         else:
             report = audit_function(job["target"], job["options"])
