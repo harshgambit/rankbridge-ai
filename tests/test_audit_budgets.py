@@ -178,7 +178,7 @@ def test_audit_idempotency_key_validates_header_format(tmp_path):
     _, project_id, headers = tenant_project(client, "idempotency-invalid")
     response = client.post(
         f"/v1/projects/{project_id}/audits",
-        headers={**headers, "Idempotency-Key": "bad\\nkey"},
+        headers={**headers, "Idempotency-Key": "bad key"},
         json={"max_pages": 1},
     )
     assert response.status_code == 400
