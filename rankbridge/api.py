@@ -4020,6 +4020,13 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         from .bing_webmaster import disconnect_bing
         with _connect(db_path) as db:
             removed = disconnect_bing(db, organization_id=principal.organization_id)
+            db.execute(
+                """UPDATE bing_sync_schedules
+                   SET enabled = 0, worker_id = NULL, lease_expires_at = NULL,
+                       last_error = 'Bing connection disconnected.', updated_at = ?
+                   WHERE organization_id = ?""",
+                (_now(), principal.organization_id),
+            )
             if removed:
                 record_tenant_event(
                     db, principal, action="integration.bing_webmaster.disconnected",
