@@ -1,7 +1,6 @@
 # Persistence schema catalog
 
-**Status:** cataloged from the current `main` branch after PR #70. SQLite schema initialization now has one authoritative entry point in `rankbridge/sqlite_schema.py`; this catalog remains a source inventory, not a PostgreSQL schema or a migration baseline. SQLite
-remains the only supported application database.
+**Status:** cataloged from the current `main` branch after PR #70. SQLite schema initialization now has one authoritative entry point in `rankbridge/sqlite_schema.py`; this catalog remains a source inventory, not a PostgreSQL schema or a migration baseline. SQLite remains the only supported application database.
 
 ## Table ownership
 
@@ -44,7 +43,7 @@ After creating or selecting a SQLite database, export its schema metadata from
 the repository root:
 
 ```powershell
-python scripts/export_sqlite_schema.py .\\data\\rankbridge.sqlite3 > .\\schema-snapshot.json
+python scripts/export_sqlite_schema.py .\\data\\rankbridge.sqlite3 > .\\schema-before.json
 ```
 
 The exporter opens the database in SQLite read-only mode. It records table DDL,
@@ -60,6 +59,22 @@ or proof that two databases contain equivalent application data.
 
 The exporter returns exit code 2 when SQLite's integrity check is not clean
 and exit code 3 when foreign-key violations are present.
+
+## Comparing schema snapshots
+
+Export the later schema to a second file, then compare the two snapshots:
+
+```powershell
+python scripts/export_sqlite_schema.py .\\data\\rankbridge.sqlite3 > .\\schema-after.json
+python scripts/compare_sqlite_schema.py .\\schema-before.json .\\schema-after.json
+```
+
+The comparison reports added, removed and changed tables, columns, indexes,
+foreign keys, views and triggers, plus changes to `PRAGMA user_version`.
+Output is deterministic JSON suitable for code review or CI artifacts. The
+comparison reads only the two JSON files; it does not connect to either
+database, modify snapshots or infer whether a change is safe to migrate.
+Review destructive changes and data backfills manually.
 
 ## Migration preparation requirements
 
