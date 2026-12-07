@@ -5,13 +5,17 @@ user-selected subset of an audit report to an OpenAI-compatible endpoint.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel, Field, ValidationError
 
+from .crawler import validate_public_url
+from .egress import validate_application_egress_configuration
 from .models import AuditReport
 
 
@@ -57,9 +61,49 @@ def analyze_report_with_ai(
         raise AIConfigurationError(
             "Set RANKBRIDGE_AI_API_KEY and RANKBRIDGE_AI_MODEL to enable AI analysis."
         )
-    if not (url.startswith("https://") or url.startswith("http://localhost")
-            or url.startswith("http://127.0.0.1")):
-        raise AIConfigurationError("AI endpoint must use HTTPS (localhost is allowed for development).")
+    required_proxy = os.getenv("RANKBRIDGE_REQUIRE_EGRESS_PROXY", "").strip().lower() in {
+        "1", "true", "yes",
+    }
+    try:
+        parsed_endpoint = urlsplit(url)
+        endpoint_port = parsed_endpoint.port
+    except (TypeError, ValueError) as exc:
+        raise AIConfigurationError("AI endpoint must be a valid absolute HTTP(S) URL.") from exc
+
+    endpoint_host = (parsed_endpoint.hostname or "").rstrip(".").lower()
+    if (
+        not endpoint_host
+        or parsed_endpoint.username is not None
+        or parsed_endpoint.password is not None
+        or parsed_endpoint.fragment
+        or (endpoint_port is not None and endpoint_port == 0)
+    ):
+        raise AIConfigurationError("AI endpoint must include a hostname and cannot contain credentials or a fragment.")
+
+    try:
+        endpoint_ip = ipaddress.ip_address(endpoint_host)
+    except ValueError:
+        endpoint_ip = None
+    is_loopback = endpoint_host == "localhost" or (
+        endpoint_ip is not None and endpoint_ip.is_loopback
+    )
+
+    if parsed_endpoint.scheme == "http" and is_loopback and not required_proxy:
+        # Local HTTP model servers are permitted only in non-hosted development.
+        pass
+    elif parsed_endpoint.scheme == "https":
+        if required_proxy:
+            try:
+                validate_application_egress_configuration()
+                validate_public_url(url)
+            except (RuntimeError, ValueError) as exc:
+                raise AIConfigurationError(
+                    "AI endpoint must be reachable through the required proxy and resolve only to public IP addresses."
+                ) from exc
+    else:
+        raise AIConfigurationError(
+            "AI endpoint must use HTTPS; HTTP is permitted only for exact loopback hosts in local development."
+        )
     if not 1 <= timeout <= 90:
         raise AIConfigurationError("AI timeout must be between 1 and 90 seconds.")
 
