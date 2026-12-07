@@ -427,6 +427,26 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     db_path = database_path or os.getenv("RANKBRIDGE_DATABASE_PATH", "rankbridge.sqlite3")
     _initialize_database(db_path)
 
+    rate_limit_backend = os.getenv("RANKBRIDGE_RATE_LIMIT_BACKEND", "sqlite").strip().lower()
+    if rate_limit_backend not in {"sqlite", "redis"}:
+        raise RuntimeError("RANKBRIDGE_RATE_LIMIT_BACKEND must be either sqlite or redis.")
+    redis_client = None
+    redis_limiter = None
+    if rate_limit_backend == "redis":
+        redis_url = os.getenv("RANKBRIDGE_REDIS_URL", "").strip()
+        if not redis_url:
+            raise RuntimeError("RANKBRIDGE_REDIS_URL is required when Redis rate limiting is enabled.")
+        try:
+            import redis
+            from .redis_rate_limits import RedisRateLimiter
+        except ImportError as exc:
+            raise RuntimeError("Install RankBridge with the cloud extra to use Redis rate limiting.") from exc
+        redis_client = redis.Redis.from_url(
+            redis_url, socket_connect_timeout=3, socket_timeout=3,
+            health_check_interval=30, decode_responses=False,
+        )
+        redis_limiter = RedisRateLimiter(redis_client)
+
     app = FastAPI(
         title="RankBridge AI API",
         version="0.2.0",
@@ -444,6 +464,11 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     def require_operator_key_on_startup():
         if not configured_key or len(configured_key) < 24:
             raise RuntimeError("Set RANKBRIDGE_API_KEY to a random secret of at least 24 characters.")
+        if redis_client is not None:
+            try:
+                redis_client.ping()
+            except Exception as exc:
+                raise RuntimeError("Redis rate-limit backend is unavailable; refusing to start.") from exc
 
     def authenticate(
         request: Request,
@@ -2939,38 +2964,42 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 },
             )
 
-        with _connect(db_path) as db:
-            try:
-                state = consume_rate_limit(
+        def consume(bucket: str, limit: int, window_seconds: int):
+            if redis_limiter is not None:
+                return redis_limiter.consume(
+                    subject_type=subject_type,
+                    subject_id=subject_id,
+                    bucket=bucket,
+                    limit=limit,
+                    window_seconds=window_seconds,
+                )
+            with _connect(db_path) as db:
+                return consume_rate_limit(
                     db,
                     subject_type=subject_type,
                     subject_id=subject_id,
-                    bucket="api/minute",
-                    limit=per_minute,
-                    window_seconds=60,
+                    bucket=bucket,
+                    limit=limit,
+                    window_seconds=window_seconds,
                 )
+
+        try:
+            state = consume("api/minute", per_minute, 60)
+        except RateLimitExceeded as exc:
+            raise rate_limited(exc) from exc
+
+        response.headers["X-RateLimit-Limit"] = str(state.limit)
+        response.headers["X-RateLimit-Remaining"] = str(state.remaining)
+        response.headers["X-RateLimit-Reset"] = str(state.reset_at)
+
+        if request.method == "POST" and request.url.path.rstrip("/").endswith("/audits"):
+            try:
+                audit_state = consume("audits/hour", audit_hourly, 3600)
             except RateLimitExceeded as exc:
                 raise rate_limited(exc) from exc
-
-            response.headers["X-RateLimit-Limit"] = str(state.limit)
-            response.headers["X-RateLimit-Remaining"] = str(state.remaining)
-            response.headers["X-RateLimit-Reset"] = str(state.reset_at)
-
-            if request.method == "POST" and request.url.path.rstrip("/").endswith("/audits"):
-                try:
-                    audit_state = consume_rate_limit(
-                        db,
-                        subject_type=subject_type,
-                        subject_id=subject_id,
-                        bucket="audits/hour",
-                        limit=audit_hourly,
-                        window_seconds=3600,
-                    )
-                except RateLimitExceeded as exc:
-                    raise rate_limited(exc) from exc
-                response.headers["X-Audit-RateLimit-Limit"] = str(audit_state.limit)
-                response.headers["X-Audit-RateLimit-Remaining"] = str(audit_state.remaining)
-                response.headers["X-Audit-RateLimit-Reset"] = str(audit_state.reset_at)
+            response.headers["X-Audit-RateLimit-Limit"] = str(audit_state.limit)
+            response.headers["X-Audit-RateLimit-Remaining"] = str(audit_state.remaining)
+            response.headers["X-Audit-RateLimit-Reset"] = str(audit_state.reset_at)
 
     def authenticate(
         request: Request,
