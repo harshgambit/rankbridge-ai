@@ -83,6 +83,19 @@ class AuditCreate(BaseModel):
     timeout: float = Field(default=10.0, ge=1.0, le=30.0)
 
 
+class TeamInvitationCreate(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    role: str = Field(default="member", pattern="^(owner|admin|member|viewer)$")
+
+
+class TeamInvitationAccept(BaseModel):
+    token: str = Field(min_length=20, max_length=512)
+
+
+class TeamMemberRoleUpdate(BaseModel):
+    role: str = Field(pattern="^(owner|admin|member|viewer)$")
+
+
 class VisibilityImport(BaseModel):
     csv_text: str = Field(min_length=1, max_length=1_000_000)
     source_name: str = Field(default="Search Console export.csv", min_length=1, max_length=120)
@@ -6036,6 +6049,193 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         response.delete_cookie("rb_session", path="/")
         response.delete_cookie("rb_csrf", path="/")
         return response
+
+    @app.get("/v1/team/members", dependencies=auth)
+    def get_team_members(principal: RequestPrincipal = Depends(authenticate)):
+        require_browser_principal(principal)
+        from .team_management import list_team_members
+        try:
+            with _connect(db_path) as db:
+                members = list_team_members(
+                    db, organization_id=principal.organization_id,
+                    actor_user_id=principal.actor_user_id,
+                )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        return {"members": members}
+
+    @app.post("/v1/team/invitations", status_code=201, dependencies=auth)
+    def invite_team_member(
+        payload: TeamInvitationCreate,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        from .team_management import create_invitation
+        try:
+            with _connect(db_path) as db:
+                invitation_id, token = create_invitation(
+                    db, organization_id=principal.organization_id,
+                    actor_user_id=principal.actor_user_id,
+                    email=payload.email, role=payload.role,
+                )
+                invitation = db.execute(
+                    "SELECT expires_at FROM organization_invitations WHERE id = ?",
+                    (invitation_id,),
+                ).fetchone()
+                record_tenant_event(
+                    db, principal, action="team.invitation.created",
+                    resource_type="team_invitation", resource_id=invitation_id,
+                    metadata={"role": payload.role},
+                )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        # The raw token is returned exactly once for delivery by the trusted
+        # workspace administrator; it is never stored in the database.
+        return {
+            "invitation_id": invitation_id,
+            "email": payload.email.strip().casefold(),
+            "role": payload.role,
+            "token": token,
+            "expires_at": invitation["expires_at"],
+            "delivery": "manual",
+        }
+
+    @app.delete("/v1/team/invitations/{invitation_id}", dependencies=auth)
+    def cancel_team_invitation(
+        invitation_id: str,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        from .team_management import revoke_invitation
+        try:
+            with _connect(db_path) as db:
+                revoked = revoke_invitation(
+                    db, organization_id=principal.organization_id,
+                    actor_user_id=principal.actor_user_id,
+                    invitation_id=invitation_id,
+                )
+                if revoked:
+                    record_tenant_event(
+                        db, principal, action="team.invitation.revoked",
+                        resource_type="team_invitation", resource_id=invitation_id,
+                    )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        if not revoked:
+            raise HTTPException(status_code=404, detail="Pending invitation not found.")
+        return {"revoked": True}
+
+    @app.post("/auth/invitations/accept", dependencies=auth)
+    def accept_team_invitation(
+        payload: TeamInvitationAccept,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        from .team_management import accept_invitation
+        from .browser_auth import create_browser_session
+        with _connect(db_path) as db:
+            user = db.execute(
+                "SELECT email FROM users WHERE id = ?", (principal.actor_user_id,)
+            ).fetchone()
+            if user is None or not user["email"]:
+                raise HTTPException(
+                    status_code=403,
+                    detail="A verified account email is required to accept an invitation.",
+                )
+            try:
+                organization_id = accept_invitation(
+                    db, token=payload.token, verified_email=user["email"],
+                    user_id=principal.actor_user_id,
+                )
+            except PermissionError as exc:
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            session, raw_token = create_browser_session(
+                db, user_id=principal.actor_user_id,
+                organization_id=organization_id,
+            )
+            record_tenant_event(
+                db,
+                RequestPrincipal(
+                    organization_id=organization_id, scopes=principal.scopes,
+                    actor_user_id=principal.actor_user_id,
+                ),
+                action="team.invitation.accepted",
+                resource_type="organization_membership",
+                resource_id=principal.actor_user_id,
+            )
+        response = JSONResponse({
+            "accepted": True,
+            "organization_id": organization_id,
+            "role": session.role,
+        })
+        response.set_cookie("rb_session", raw_token, **session_cookie_settings())
+        response.set_cookie(
+            "rb_csrf", session.csrf_token, httponly=False,
+            secure=os.getenv("RANKBRIDGE_COOKIE_SECURE", "true").lower() != "false",
+            samesite="lax", path="/", max_age=60 * 60 * 24 * 7,
+        )
+        return response
+
+    @app.patch("/v1/team/members/{target_user_id}", dependencies=auth)
+    def update_team_member_role(
+        target_user_id: str,
+        payload: TeamMemberRoleUpdate,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        from .team_management import change_member_role
+        try:
+            with _connect(db_path) as db:
+                changed = change_member_role(
+                    db, organization_id=principal.organization_id,
+                    actor_user_id=principal.actor_user_id,
+                    target_user_id=target_user_id, new_role=payload.role,
+                )
+                if changed:
+                    record_tenant_event(
+                        db, principal, action="team.member.role_changed",
+                        resource_type="organization_membership",
+                        resource_id=target_user_id, metadata={"role": payload.role},
+                    )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if not changed:
+            raise HTTPException(status_code=404, detail="Organization member not found.")
+        return {"updated": True, "user_id": target_user_id, "role": payload.role}
+
+    @app.delete("/v1/team/members/{target_user_id}", dependencies=auth)
+    def remove_team_member(
+        target_user_id: str,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        from .team_management import remove_member
+        try:
+            with _connect(db_path) as db:
+                removed = remove_member(
+                    db, organization_id=principal.organization_id,
+                    actor_user_id=principal.actor_user_id,
+                    target_user_id=target_user_id,
+                )
+                if removed:
+                    record_tenant_event(
+                        db, principal, action="team.member.removed",
+                        resource_type="organization_membership",
+                        resource_id=target_user_id,
+                    )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if not removed:
+            raise HTTPException(status_code=404, detail="Organization member not found.")
+        return {"removed": True, "user_id": target_user_id}
 
     return app
 
