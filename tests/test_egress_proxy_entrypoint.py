@@ -75,4 +75,8 @@ def test_proxy_entrypoint_rejects_malformed_or_oversized_hostnames(tmp_path, hos
     result, _ = run_entrypoint(tmp_path, host)
 
     assert result.returncode != 0
-    assert (\n        "RANKBRIDGE_API_EGRESS_ALLOWED_HOSTS" in result.stderr\n        or "DNS label" in result.stderr\n        or "hostname exceeds 253 characters" in result.stderr\n    )
+    assert (
+        "RANKBRIDGE_API_EGRESS_ALLOWED_HOSTS" in result.stderr
+        or "DNS label" in result.stderr
+        or "hostname exceeds 253 characters" in result.stderr
+    )
