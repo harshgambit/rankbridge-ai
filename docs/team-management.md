@@ -12,6 +12,11 @@ request, the matching `X-CSRF-Token` header.
    in the response and expires within seven days.
 3. The trusted administrator delivers the token to the invitee. Email delivery
    is not built in; the API response explicitly reports `delivery: manual`.
+   If the message is lost, an owner or admin can call
+   `POST /v1/team/invitations/{invitation_id}/resend`. This rotates the token,
+   immediately invalidates the previous token, and preserves the original
+   expiry timestamp. Resending is covered by the same per-organization hourly
+   invitation limit as creation.
 4. The invitee signs in through the configured OIDC provider and submits the
    token to `POST /auth/invitations/accept`.
 5. Acceptance checks the verified email already stored for the authenticated
@@ -27,6 +32,7 @@ by an account with a different verified email.
 | --- | --- | --- |
 | GET | `/v1/team/members` | List members in the current organization |
 | POST | `/v1/team/invitations` | Create an invitation |
+| POST | `/v1/team/invitations/{invitation_id}/resend` | Rotate and reissue a pending invitation token |
 | DELETE | `/v1/team/invitations/{invitation_id}` | Revoke a pending invitation |
 | POST | `/auth/invitations/accept` | Accept an invitation and switch workspace |
 | PATCH | `/v1/team/members/{user_id}` | Change a member's role |
@@ -50,8 +56,8 @@ password: do not put it in logs, public issue trackers, or analytics.
 ## Operational limitation
 
 This is the invitation and membership API foundation, not a complete hosted
-onboarding service. There is no email provider integration or invitation
-resend workflow yet. Invitation creation is additionally throttled per organization using the
+onboarding service. There is no email provider integration; resend is a manual token-rotation
+workflow, not automatic email delivery. Invitation creation is additionally throttled per organization using the
 `RANKBRIDGE_TEAM_INVITATIONS_PER_HOUR` fixed-window limit (default: 10). The
 limit is enforced by the configured SQLite or Redis rate-limit backend and
 returns HTTP 429 with `Retry-After` when exceeded. Hosted deployments should
