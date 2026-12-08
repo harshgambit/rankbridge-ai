@@ -292,7 +292,7 @@ def rotate_invitation_token(
     token = secrets.token_urlsafe(32)
     with db:
         invitation = db.execute(
-            """SELECT email, role, expires_at FROM organization_invitations
+            """SELECT email, role, expires_at, token_hash FROM organization_invitations
                WHERE id = ? AND organization_id = ? AND accepted_at IS NULL
                  AND revoked_at IS NULL AND expires_at > ?""",
             (invitation_id, organization_id, now),
@@ -303,9 +303,10 @@ def rotate_invitation_token(
             raise PermissionError("Only an owner can resend an owner or admin invitation.")
         updated = db.execute(
             """UPDATE organization_invitations SET token_hash = ?
-               WHERE id = ? AND organization_id = ? AND accepted_at IS NULL
-                 AND revoked_at IS NULL AND expires_at > ?""",
-            (_token_hash(token), invitation_id, organization_id, now),
+               WHERE id = ? AND organization_id = ? AND token_hash = ?
+                 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?""",
+            (_token_hash(token), invitation_id, organization_id,
+             invitation["token_hash"], now),
         )
         if updated.rowcount != 1:
             raise ValueError("Invitation is invalid, expired, revoked, or already used.")
