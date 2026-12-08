@@ -500,3 +500,60 @@ def test_domain_verification_migrates_legacy_https_only_constraint(tmp_path):
     assert "'dns_txt'" in schema
     assert row["method"] == "https_file"
     assert row["status"] == "verified"
+
+
+def test_domain_verification_creation_is_limited_per_project(client, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_DOMAIN_VERIFICATION_CREATIONS_PER_HOUR", "1")
+    project = client.post(
+        "/v1/projects", headers=headers(),
+        json={"name": "Challenge throttle", "base_url": "https://example.com"},
+    ).json()
+    endpoint = f"/v1/projects/{project['id']}/domain-verifications"
+
+    first = client.post(endpoint, headers=headers())
+    second = client.post(endpoint, headers=headers())
+
+    assert first.status_code == 201
+    assert second.status_code == 429
+    assert int(second.headers["Retry-After"]) > 0
+
+
+def test_domain_verification_checks_are_limited_per_challenge(client, monkeypatch):
+    import httpx
+
+    monkeypatch.setenv("RANKBRIDGE_DOMAIN_VERIFICATION_ATTEMPTS_PER_MINUTE", "1")
+    project = client.post(
+        "/v1/projects", headers=headers(),
+        json={"name": "Verification attempt throttle", "base_url": "https://example.com"},
+    ).json()
+    challenge = client.post(
+        f"/v1/projects/{project['id']}/domain-verifications",
+        headers=headers(),
+    ).json()
+    calls = []
+
+    class MissingFile:
+        status_code = 404
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def iter_bytes(self):
+            yield b""
+
+    def fake_stream(*args, **kwargs):
+        calls.append((args, kwargs))
+        return MissingFile()
+
+    monkeypatch.setattr(httpx, "stream", fake_stream)
+    endpoint = (
+        f"/v1/projects/{project['id']}/domain-verifications/"
+        f"{challenge['id']}/verify"
+    )
+    first = client.post(endpoint, headers=headers())
+    second = client.post(endpoint, headers=headers())
+
+    assert first.status_code == 409
+    assert second.status_code == 429
+    assert int(second.headers["Retry-After"]) > 0
+    assert len(calls) == 1
