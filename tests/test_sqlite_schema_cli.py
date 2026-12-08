@@ -40,7 +40,7 @@ def test_export_cli_is_read_only_and_never_exports_application_rows(tmp_path):
 
     assert result.returncode == 0, result.stderr
     snapshot = json.loads(result.stdout)
-    assert len(snapshot["tables"]) == 30
+    assert len(snapshot["tables"]) == 31
     assert snapshot["integrity_check"] == ["ok"]
     assert snapshot["foreign_key_violations"] == []
     assert secret_marker not in result.stdout
