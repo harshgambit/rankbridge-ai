@@ -309,3 +309,48 @@ def test_team_invitation_resend_rejects_a_concurrent_token_rotation(tmp_path, mo
             (invitation_id,),
         ).fetchone()
     assert row["token_hash"] == "concurrent-rotation"
+
+
+def test_team_member_role_changes_are_rate_limited(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_TEAM_MEMBER_ROLE_CHANGES_PER_HOUR", "1")
+    client = make_client(tmp_path, monkeypatch)
+    org, owner, _, member = setup_workspace(client)
+    session, cookies = make_session(client, owner, org)
+    headers = {"X-CSRF-Token": session.csrf_token}
+
+    first = client.patch(
+        f"/v1/team/members/{member}", cookies=cookies, headers=headers,
+        json={"role": "viewer"},
+    )
+    assert first.status_code == 200
+
+    blocked = client.patch(
+        f"/v1/team/members/{member}", cookies=cookies, headers=headers,
+        json={"role": "member"},
+    )
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) > 0
+
+
+def test_team_member_removals_are_rate_limited(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_TEAM_MEMBER_REMOVALS_PER_HOUR", "1")
+    client = make_client(tmp_path, monkeypatch)
+    org, owner, _, member = setup_workspace(client)
+    with api._connect(client.app.state.database_path) as db:
+        second_member = add_user(
+            db, "second-removal-target", "second-removal@example.test",
+            org, "member",
+        )
+    session, cookies = make_session(client, owner, org)
+    headers = {"X-CSRF-Token": session.csrf_token}
+
+    first = client.delete(
+        f"/v1/team/members/{member}", cookies=cookies, headers=headers,
+    )
+    assert first.status_code == 200
+
+    blocked = client.delete(
+        f"/v1/team/members/{second_member}", cookies=cookies, headers=headers,
+    )
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) > 0
