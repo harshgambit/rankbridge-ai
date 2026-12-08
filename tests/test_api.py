@@ -557,3 +557,33 @@ def test_domain_verification_checks_are_limited_per_challenge(client, monkeypatc
     assert second.status_code == 429
     assert int(second.headers["Retry-After"]) > 0
     assert len(calls) == 1
+
+def test_audit_progress_stream_is_rate_limited(tmp_path, monkeypatch):
+    monkeypatch.setattr(api, "validate_public_url", lambda value: value)
+    monkeypatch.setattr("rankbridge.worker.process_next_job", lambda *args, **kwargs: None)
+    monkeypatch.setenv("RANKBRIDGE_AUDIT_PROGRESS_STREAMS_PER_HOUR", "1")
+    application = api.create_app(
+        api_key=API_KEY,
+        database_path=str(tmp_path / "progress-stream-limit.sqlite3"),
+    )
+
+    with TestClient(application) as client:
+        project = client.post(
+            "/v1/projects", headers=headers(),
+            json={"name": "Stream quota site", "base_url": "https://example.com"},
+        )
+        assert project.status_code == 201
+        audit = client.post(
+            f"/v1/projects/{project.json()['id']}/audits",
+            headers=headers(), json={"max_pages": 1},
+        )
+        assert audit.status_code == 202
+        stream_url = f"/v1/audits/{audit.json()['id']}/progress/stream"
+
+        first = client.get(stream_url, headers=headers())
+        assert first.status_code == 200
+        assert first.headers["content-type"].startswith("text/event-stream")
+
+        blocked = client.get(stream_url, headers=headers())
+        assert blocked.status_code == 429
+        assert int(blocked.headers["Retry-After"]) > 0
