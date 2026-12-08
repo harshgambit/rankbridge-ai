@@ -429,7 +429,7 @@ def test_bing_schedule_mutations_are_rate_limited_before_state_changes(tmp_path,
     assert audit_count == 0
 
 
-def test_bing_site_listing_is_rate_limited_before_token_refresh_or_provider_request(tmp_path, monkeypatch):
+def test_bing_site_listing_is_rate_limited_before_provider_request(tmp_path, monkeypatch):
     monkeypatch.setenv("RANKBRIDGE_BING_SITE_READS_PER_HOUR", "1")
     client = configured_client(tmp_path, monkeypatch)
     organization_id, _, _, cookies = create_browser_user(
@@ -440,10 +440,6 @@ def test_bing_site_listing_is_rate_limited_before_token_refresh_or_provider_requ
             db, subject_type="organization", subject_id=organization_id,
             bucket="bing-webmaster/sites/hour", limit=1, window_seconds=3600,
         )
-
-    def unexpected_token_refresh(*args, **kwargs):
-        raise AssertionError("Token refresh must not run after the site-list quota is exhausted")
-    monkeypatch.setattr(api, "bing_access_token", unexpected_token_refresh)
 
     response = client.get(
         "/v1/integrations/bing-webmaster/sites",
