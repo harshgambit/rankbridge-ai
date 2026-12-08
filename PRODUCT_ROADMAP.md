@@ -74,7 +74,7 @@ encryption, consent, rate limits and integration tests using mocked providers.
 - [x] OIDC authorization-code flow with PKCE, one-time state/nonce storage,
   secure browser sessions, CSRF defenses and logout.
 - [x] Add an explicit hosted mode that disables the all-tenant operator key while preserving tenant API-key and OIDC session authentication; operator-only maintenance routes are unavailable in this mode.
-- [x] Secure tenant invitations and team management: expiring single-use tokens bound to verified account email, owner/admin role boundaries, CSRF-protected browser-session routes, tenant isolation and last-owner protection. Invitation delivery is currently manual; provider-backed email, resend flows and delivery monitoring remain planned.
+- [x] Secure tenant invitations and team management: expiring single-use tokens bound to verified account email, owner/admin role boundaries, CSRF-protected browser-session routes, tenant isolation and last-owner protection. Invitation delivery is currently manual; provider-backed email and delivery monitoring remain planned. Resend rotates the one-time token without extending its original expiry.
 - [x] Exact-host project ownership verification via one-time HTTPS well-known file challenge.
 - [x] DNS TXT verification as an alternative method.
 - [x] Single-node SQLite online backup, integrity check and guarded restore CLI.

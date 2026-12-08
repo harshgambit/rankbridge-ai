@@ -185,3 +185,65 @@ def test_team_invitation_creation_is_rate_limited_per_organization(tmp_path, mon
     )
     assert blocked.status_code == 429
     assert int(blocked.headers["Retry-After"]) > 0
+
+
+
+def test_team_invitation_resend_rotates_token_without_extending_expiry(tmp_path, monkeypatch):
+    import hashlib
+
+    client = make_client(tmp_path, monkeypatch)
+    org, owner, _, _ = setup_workspace(client)
+    session, cookies = make_session(client, owner, org)
+    headers = {"X-CSRF-Token": session.csrf_token}
+
+    created = client.post(
+        "/v1/team/invitations", cookies=cookies, headers=headers,
+        json={"email": "resend@example.test"},
+    )
+    assert created.status_code == 201
+    original = created.json()
+
+    resent = client.post(
+        f"/v1/team/invitations/{original['invitation_id']}/resend",
+        cookies=cookies, headers=headers,
+    )
+    assert resent.status_code == 200
+    replacement = resent.json()
+    assert replacement["token"] != original["token"]
+    assert replacement["email"] == original["email"]
+    assert replacement["role"] == original["role"]
+    assert replacement["expires_at"] == original["expires_at"]
+    assert replacement["delivery"] == "manual"
+
+    with api._connect(client.app.state.database_path) as db:
+        row = db.execute(
+            "SELECT token_hash, expires_at FROM organization_invitations WHERE id = ?",
+            (original["invitation_id"],),
+        ).fetchone()
+    assert row["token_hash"] == hashlib.sha256(
+        replacement["token"].encode("utf-8")
+    ).hexdigest()
+    assert row["token_hash"] != hashlib.sha256(
+        original["token"].encode("utf-8")
+    ).hexdigest()
+    assert row["expires_at"] == original["expires_at"]
+
+
+def test_team_invitation_resend_is_rate_limited(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_TEAM_INVITATIONS_PER_HOUR", "1")
+    client = make_client(tmp_path, monkeypatch)
+    org, owner, _, _ = setup_workspace(client)
+    session, cookies = make_session(client, owner, org)
+    headers = {"X-CSRF-Token": session.csrf_token}
+    created = client.post(
+        "/v1/team/invitations", cookies=cookies, headers=headers,
+        json={"email": "limited-resend@example.test"},
+    )
+    assert created.status_code == 201
+
+    blocked = client.post(
+        f"/v1/team/invitations/{created.json()['invitation_id']}/resend",
+        cookies=cookies, headers=headers,
+    )
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) > 0
