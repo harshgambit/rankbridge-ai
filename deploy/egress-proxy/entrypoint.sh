@@ -3,8 +3,9 @@ set -eu
 
 # Build the API integration allowlist from trusted defaults plus operator
 # supplied public hostnames. Never accept schemes, paths, ports or wildcards.
-allowed_file=/etc/squid/api-allowed-domains.txt
-cp /etc/squid/api-allowed-domains.default "$allowed_file"
+allowed_file=${RANKBRIDGE_API_EGRESS_ALLOWED_FILE:-/etc/squid/api-allowed-domains.txt}
+default_file=${RANKBRIDGE_API_EGRESS_ALLOWED_DEFAULT_FILE:-/etc/squid/api-allowed-domains.default}
+cp "$default_file" "$allowed_file"
 old_ifs=$IFS
 IFS=','
 set -f
