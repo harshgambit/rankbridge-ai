@@ -3672,6 +3672,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     def bing_sites(principal: RequestPrincipal = Depends(authenticate)):
         require_browser_principal(principal)
         require_scope(principal, "audits:read")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="bing-webmaster/sites/hour",
+            setting="RANKBRIDGE_BING_SITE_READS_PER_HOUR",
+            default=60,
+            window_seconds=3600,
+        )
         settings = bing_settings()
         access_token = bing_access_token(principal, settings)
         try:

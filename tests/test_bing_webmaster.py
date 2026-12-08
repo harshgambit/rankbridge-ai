@@ -428,6 +428,28 @@ def test_bing_schedule_mutations_are_rate_limited_before_state_changes(tmp_path,
     assert schedule["enabled"] == 0
     assert audit_count == 0
 
+
+def test_bing_site_listing_is_rate_limited_before_provider_request(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_BING_SITE_READS_PER_HOUR", "1")
+    client = configured_client(tmp_path, monkeypatch)
+    organization_id, _, _, cookies = create_browser_user(
+        client, subject="bing-sites-rate-limit", connected=True,
+    )
+    with api._connect(client.app.state.database_path) as db:
+        api.consume_rate_limit(
+            db, subject_type="organization", subject_id=organization_id,
+            bucket="bing-webmaster/sites/hour", limit=1, window_seconds=3600,
+        )
+
+    response = client.get(
+        "/v1/integrations/bing-webmaster/sites",
+        cookies=cookies,
+    )
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
+
+
+
 def test_bing_manual_sync_is_rate_limited_before_provider_requests(tmp_path, monkeypatch):
     monkeypatch.setenv("RANKBRIDGE_BING_SYNCS_PER_HOUR", "1")
     client = configured_client(tmp_path, monkeypatch)
