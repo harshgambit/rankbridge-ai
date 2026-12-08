@@ -51,6 +51,9 @@ The `rankbridge db-backup` command uses SQLite's online backup API, checks integ
 Authenticated API requests are limited per organization in the single-node SQLite database. Defaults are 120 requests per minute per organization and 600 per minute for the trusted operator key. Audit submissions have a separate hourly limit (30 per organization, 120 for the operator). Responses include `429 Too Many Requests`, `Retry-After` and rate-limit headers. The unauthenticated health endpoint is exempt. These fixed-window counters are shared across API processes using the same SQLite database, but they are not a multi-host distributed limiter; hosted multi-node deployments should use a shared Redis-backed limiter.
 
 
+Anonymous `/auth/login` and `/auth/callback` requests also use fixed one-minute limits keyed by a SHA-256 digest of the client IP; raw addresses are not stored in the rate-limit table. Defaults are 10 login starts and 20 callbacks per minute per IP. Configure `RANKBRIDGE_OIDC_LOGIN_RATE_LIMIT_PER_MINUTE` and `RANKBRIDGE_OIDC_CALLBACK_RATE_LIMIT_PER_MINUTE` to tune them. The counters use the configured SQLite or Redis backend. The API must sit behind a trusted ingress that overwrites forwarded client-IP headers; do not expose the backend directly to untrusted networks, or clients could spoof their rate-limit identity.
+
+
 ## Shared rate limiting
 
 Local single-process development uses the SQLite fixed-window limiter. Compose enables
