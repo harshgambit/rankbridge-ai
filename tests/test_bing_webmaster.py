@@ -387,6 +387,47 @@ def test_bing_schedule_api_enforces_workspace_cap_and_disconnect_pauses(tmp_path
 
 
 
+
+def test_bing_schedule_mutations_are_rate_limited_before_state_changes(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_BING_SCHEDULE_MUTATIONS_PER_HOUR", "2")
+    client = configured_client(tmp_path, monkeypatch)
+    organization_id, _, session, cookies = create_browser_user(
+        client, subject="bing-schedule-mutation-limit", connected=True,
+    )
+    headers = {"X-CSRF-Token": session.csrf_token}
+    created = client.post(
+        "/v1/integrations/bing-webmaster/schedules",
+        cookies=cookies, headers=headers,
+        json={"site_url": "https://example.com/"},
+    )
+    assert created.status_code == 201
+    schedule_id = created.json()["id"]
+
+    paused = client.post(
+        f"/v1/integrations/bing-webmaster/schedules/{schedule_id}/pause",
+        cookies=cookies, headers=headers,
+    )
+    assert paused.status_code == 200
+    blocked = client.post(
+        f"/v1/integrations/bing-webmaster/schedules/{schedule_id}/resume",
+        cookies=cookies, headers=headers,
+    )
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) > 0
+
+    with api._connect(client.app.state.database_path) as db:
+        schedule = db.execute(
+            "SELECT enabled FROM bing_sync_schedules WHERE id = ? AND organization_id = ?",
+            (schedule_id, organization_id),
+        ).fetchone()
+        audit_count = db.execute(
+            """SELECT COUNT(*) FROM audit_events
+               WHERE organization_id = ? AND action = 'integration.bing_webmaster.schedule_resumed'""",
+            (organization_id,),
+        ).fetchone()[0]
+    assert schedule["enabled"] == 0
+    assert audit_count == 0
+
 def test_bing_manual_sync_is_rate_limited_before_provider_requests(tmp_path, monkeypatch):
     monkeypatch.setenv("RANKBRIDGE_BING_SYNCS_PER_HOUR", "1")
     client = configured_client(tmp_path, monkeypatch)
