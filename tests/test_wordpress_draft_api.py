@@ -276,7 +276,8 @@ def test_wordpress_ai_draft_requires_configured_provider(tmp_path, monkeypatch):
 
 
 def test_approved_wordpress_draft_apply_and_rollback_are_explicit_and_verified(tmp_path, monkeypatch):
-    monkeypatch.setenv("RANKBRIDGE_WORDPRESS_WRITES_PER_HOUR", "1")
+    # The two validation-only apply attempts now consume quota before validation.
+    monkeypatch.setenv("RANKBRIDGE_WORDPRESS_WRITES_PER_HOUR", "3")
     client = setup_client(tmp_path, monkeypatch)
     rate_limit_buckets = []
     consume_rate_limit = api.consume_rate_limit
@@ -391,7 +392,7 @@ def test_approved_wordpress_draft_apply_and_rollback_are_explicit_and_verified(t
     with api._connect(client.app.state.database_path) as db:
         consume_rate_limit(
             db, subject_type="organization", subject_id=organization_id,
-            bucket="wordpress-content-apply/hour", limit=1, window_seconds=3600,
+            bucket="wordpress-content-apply/hour", limit=3, window_seconds=3600,
         )
     blocked_apply = client.post(
         f"/v1/integrations/wordpress/drafts/{draft_id}/apply",
@@ -432,10 +433,11 @@ def test_approved_wordpress_draft_apply_and_rollback_are_explicit_and_verified(t
 
     writes_before_blocked_rollback = len(write_calls)
     with api._connect(client.app.state.database_path) as db:
-        consume_rate_limit(
-            db, subject_type="organization", subject_id=organization_id,
-            bucket="wordpress-content-rollback/hour", limit=1, window_seconds=3600,
-        )
+        for _ in range(3):
+            consume_rate_limit(
+                db, subject_type="organization", subject_id=organization_id,
+                bucket="wordpress-content-rollback/hour", limit=3, window_seconds=3600,
+            )
     blocked_rollback = client.post(
         f"/v1/integrations/wordpress/drafts/{draft_id}/rollback",
         cookies=cookies,
