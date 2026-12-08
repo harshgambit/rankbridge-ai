@@ -6542,6 +6542,14 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     @app.get("/v1/team/members", dependencies=auth)
     def get_team_members(principal: RequestPrincipal = Depends(authenticate)):
         require_browser_principal(principal)
+        _apply_scoped_rate_limit(
+            subject_type="organization",
+            subject_id=principal.organization_id,
+            bucket="team/members-read/hour",
+            setting="RANKBRIDGE_TEAM_MEMBER_READS_PER_HOUR",
+            default=120,
+            window_seconds=3600,
+        )
         from .team_management import list_team_members
         try:
             with _connect(db_path) as db:

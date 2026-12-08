@@ -614,3 +614,32 @@ def test_activity_event_reads_are_rate_limited(tmp_path, monkeypatch):
         blocked = client.get("/v1/events", headers=headers())
         assert blocked.status_code == 429
         assert int(blocked.headers["Retry-After"]) > 0
+
+def test_team_member_reads_are_rate_limited(tmp_path, monkeypatch):
+    from rankbridge.browser_auth import create_browser_session
+    from rankbridge.tenancy import create_organization
+
+    monkeypatch.setenv("RANKBRIDGE_TEAM_MEMBER_READS_PER_HOUR", "1")
+    application = api.create_app(
+        api_key=API_KEY,
+        database_path=str(tmp_path / "team-member-read-limit.sqlite3"),
+    )
+
+    with TestClient(application) as client:
+        with api._connect(client.app.state.database_path) as db:
+            organization_id, user_id = create_organization(
+                db, name="Rate Limit Org", identity_provider="test-oidc",
+                external_subject="team-read-owner", email="owner@example.test",
+            )
+            _, session_token = create_browser_session(
+                db, user_id=user_id, organization_id=organization_id,
+            )
+        browser_headers = {"Cookie": f"rb_session={session_token}"}
+
+        first = client.get("/v1/team/members", headers=browser_headers)
+        assert first.status_code == 200
+        assert len(first.json()["members"]) == 1
+
+        blocked = client.get("/v1/team/members", headers=browser_headers)
+        assert blocked.status_code == 429
+        assert int(blocked.headers["Retry-After"]) > 0
