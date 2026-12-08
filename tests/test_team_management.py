@@ -126,10 +126,11 @@ def test_revocation_is_organization_scoped_and_blocks_acceptance(db):
     invitation_id, token = create_invitation(
         db, organization_id=org, actor_user_id=owner, email="person@example.com"
     )
-    assert not revoke_invitation(
-        db, organization_id="another-org", actor_user_id=owner,
-        invitation_id=invitation_id,
-    )
+    with pytest.raises(PermissionError):
+        revoke_invitation(
+            db, organization_id="another-org", actor_user_id=owner,
+            invitation_id=invitation_id,
+        )
     assert revoke_invitation(
         db, organization_id=org, actor_user_id=owner, invitation_id=invitation_id
     )
@@ -191,6 +192,7 @@ def test_team_listing_and_removal_are_tenant_scoped(db):
     assert remove_member(
         db, organization_id=org, actor_user_id=owner, target_user_id=member
     )
-    assert not remove_member(
-        db, organization_id="other-org", actor_user_id=owner, target_user_id=member
-    )
+    with pytest.raises(PermissionError):
+        remove_member(
+            db, organization_id="other-org", actor_user_id=owner, target_user_id=member
+        )
