@@ -549,3 +549,56 @@ def test_scheduled_gsc_sync_revalidates_owner_access_and_retries_safely(tmp_path
     )
     assert schedule["worker_id"] is None
     assert datetime.fromisoformat(schedule["next_run_at"]) > now
+
+
+def test_gsc_manual_sync_is_rate_limited_before_provider_requests(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_GSC_SYNCS_PER_HOUR", "1")
+    client = configured_client(tmp_path, monkeypatch)
+    _, session, cookies = create_connected_session(client, subject="gsc-sync-rate-limit")
+    calls = {"post": 0, "get": 0}
+
+    def fake_post(url, **kwargs):
+        calls["post"] += 1
+        if url == "https://oauth2.googleapis.com/token":
+            return SimpleNamespace(
+                raise_for_status=lambda: None,
+                json=lambda: {"access_token": "limited-access-token"},
+            )
+        return SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"rows": []},
+        )
+
+    def fake_get(url, **kwargs):
+        calls["get"] += 1
+        return SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"siteEntry": [
+                {"siteUrl": "https://example.com/", "permissionLevel": "siteOwner"}
+            ]},
+        )
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx, "get", fake_get)
+    payload = {
+        "site_url": "https://example.com/",
+        "start_date": "2026-11-01",
+        "end_date": "2026-11-30",
+        "dimension": "query",
+        "row_limit": 100,
+    }
+    headers = {"X-CSRF-Token": session.csrf_token}
+    first = client.post(
+        "/v1/integrations/google-search-console/sync",
+        cookies=cookies, headers=headers, json=payload,
+    )
+    assert first.status_code == 201
+    calls_after_first = dict(calls)
+
+    second = client.post(
+        "/v1/integrations/google-search-console/sync",
+        cookies=cookies, headers=headers, json=payload,
+    )
+    assert second.status_code == 429
+    assert int(second.headers["Retry-After"]) > 0
+    assert calls == calls_after_first
