@@ -662,6 +662,7 @@ def test_wordpress_post_lock_resolution_is_rate_limited(tmp_path, monkeypatch):
                        '2026-12-01T00:00:00+00:00', '2026-12-01T00:00:00+00:00')""",
             (organization_id,),
         )
+        db.commit()
         api.consume_rate_limit(
             db, subject_type="organization", subject_id=organization_id,
             bucket="wordpress-lock-resolution/hour", limit=1, window_seconds=3600,
