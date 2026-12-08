@@ -262,6 +262,9 @@ def test_team_invitation_resend_rejects_a_concurrent_token_rotation(tmp_path, mo
     assert created.status_code == 201
     invitation_id = created.json()["invitation_id"]
     database_path = client.app.state.database_path
+    # WAL lets the competing writer commit while this connection holds its read snapshot.
+    with api._connect(database_path) as setup_db:
+        setup_db.execute("PRAGMA journal_mode = WAL")
 
     class ConcurrentRotation:
         def __init__(self, connection):
