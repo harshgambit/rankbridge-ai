@@ -81,8 +81,9 @@ def test_team_invitation_acceptance_switches_to_invited_workspace(tmp_path, monk
     assert accepted.json() == {
         "accepted": True, "organization_id": org, "role": "viewer"
     }
-    switched_cookies = accepted.cookies
-    members = client.get("/v1/team/members", cookies=switched_cookies)
+    assert accepted.cookies.get("rb_session")
+    assert accepted.cookies.get("rb_csrf")
+    members = client.get("/v1/team/members")
     assert members.status_code == 200
     assert any(row["user_id"] == invitee and row["role"] == "viewer"
                for row in members.json()["members"])
