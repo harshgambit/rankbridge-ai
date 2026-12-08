@@ -271,3 +271,42 @@ def remove_member(
             (organization_id, target_user_id),
         )
     return cursor.rowcount == 1
+
+
+
+def rotate_invitation_token(
+    db: sqlite3.Connection, *, organization_id: str, actor_user_id: str,
+    invitation_id: str,
+) -> tuple[str, str, str, str]:
+    """Rotate an active invitation token without extending its original expiry.
+
+    The previous token hash is replaced atomically. The raw replacement token
+    is returned once and is never persisted.
+    """
+    actor_role = _actor_role(
+        db, organization_id=organization_id, actor_user_id=actor_user_id
+    )
+    if actor_role not in {"owner", "admin"}:
+        raise PermissionError("Only organization owners and admins can resend invitations.")
+    now = _stamp(_now())
+    token = secrets.token_urlsafe(32)
+    with db:
+        invitation = db.execute(
+            """SELECT email, role, expires_at FROM organization_invitations
+               WHERE id = ? AND organization_id = ? AND accepted_at IS NULL
+                 AND revoked_at IS NULL AND expires_at > ?""",
+            (invitation_id, organization_id, now),
+        ).fetchone()
+        if invitation is None:
+            raise ValueError("Invitation is invalid, expired, revoked, or already used.")
+        if actor_role == "admin" and invitation["role"] in {"owner", "admin"}:
+            raise PermissionError("Only an owner can resend an owner or admin invitation.")
+        updated = db.execute(
+            """UPDATE organization_invitations SET token_hash = ?
+               WHERE id = ? AND organization_id = ? AND accepted_at IS NULL
+                 AND revoked_at IS NULL AND expires_at > ?""",
+            (_token_hash(token), invitation_id, organization_id, now),
+        )
+        if updated.rowcount != 1:
+            raise ValueError("Invitation is invalid, expired, revoked, or already used.")
+    return token, invitation["email"], invitation["role"], invitation["expires_at"]
