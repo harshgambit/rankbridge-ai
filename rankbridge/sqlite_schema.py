@@ -7,6 +7,7 @@ from .browser_auth import initialize_browser_auth_schema
 from .google_search_console import initialize_gsc_schema
 from .storage import connect_sqlite
 from .tenancy import initialize_tenant_schema
+from .team_management import initialize_team_schema
 from .wordpress import initialize_wordpress_schema
 
 
@@ -149,6 +150,7 @@ def initialize_database(db_path: str) -> None:
                )"""
         )
         initialize_tenant_schema(db)
+        initialize_team_schema(db)
         initialize_browser_auth_schema(db)
         initialize_gsc_schema(db)
         from .bing_webmaster import initialize_bing_schema
