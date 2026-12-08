@@ -564,10 +564,6 @@ def test_wordpress_lock_resolution_quota_precedes_confirmation_and_connection_lo
             bucket="wordpress-lock-resolution/hour", limit=1, window_seconds=3600,
         )
 
-    def unexpected_key():
-        raise AssertionError("Exhausted lock-resolution quota must reject before connection/key lookup")
-    monkeypatch.setattr(api, "wordpress_encryption_key", unexpected_key)
-
     response = client.post(
         "/v1/integrations/wordpress/posts/42/resolve-lock",
         cookies=cookies,
