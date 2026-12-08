@@ -169,6 +169,38 @@ def test_gsc_integration_is_disabled_without_configuration(client, monkeypatch):
     assert response.status_code == 503
 
 
+
+def test_gsc_properties_are_rate_limited_before_connection_lookup_or_google_request(client, monkeypatch):
+    configure_google(monkeypatch)
+    monkeypatch.setenv("RANKBRIDGE_GSC_PROPERTY_READS_PER_HOUR", "1")
+    organization_id, _, cookies = create_browser_identity(
+        client, subject="gsc-properties-rate-limit",
+    )
+    with api._connect(client.app.state.database_path) as db:
+        api.consume_rate_limit(
+            db, subject_type="organization", subject_id=organization_id,
+            bucket="google-search-console/properties/hour",
+            limit=1, window_seconds=3600,
+        )
+
+    def unexpected_google_request(*args, **kwargs):
+        raise AssertionError("Google must not be called after the property-read quota is exhausted")
+    monkeypatch.setattr(httpx, "post", unexpected_google_request)
+
+    response = client.get(
+        "/v1/integrations/google-search-console/properties",
+        cookies=cookies,
+    )
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            "SELECT 1 FROM gsc_connections WHERE organization_id = ?",
+            (organization_id,),
+        ).fetchone() is None
+
+
+
 def test_gsc_disconnect_removes_local_token_even_if_google_revocation_fails(client, monkeypatch):
     import httpx
     configure_google(monkeypatch)
