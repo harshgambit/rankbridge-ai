@@ -387,3 +387,24 @@ def test_bing_schedule_listing_is_rate_limited_before_schedule_query(client, mon
     )
     assert response.status_code == 429
     assert int(response.headers["Retry-After"]) > 0
+
+
+
+def test_gsc_schedule_listing_is_rate_limited_before_schedule_query(client, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_GSC_SCHEDULE_READS_PER_HOUR", "1")
+    organization_id, _, cookies = create_browser_identity(
+        client, subject="gsc-schedule-list-rate-limit",
+    )
+    with api._connect(client.app.state.database_path) as db:
+        api.consume_rate_limit(
+            db, subject_type="organization", subject_id=organization_id,
+            bucket="google-search-console/schedules-read/hour",
+            limit=1, window_seconds=3600,
+        )
+
+    response = client.get(
+        "/v1/integrations/google-search-console/schedules",
+        cookies=cookies,
+    )
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
