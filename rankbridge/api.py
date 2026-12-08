@@ -5582,6 +5582,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         require_browser_principal(principal)
         require_scope(principal, "audits:read")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="wordpress-draft-list/hour",
+            setting="RANKBRIDGE_WORDPRESS_DRAFT_LISTS_PER_HOUR",
+            default=60,
+            window_seconds=3600,
+        )
         if limit < 1 or limit > 100 or offset < 0:
             raise HTTPException(status_code=422, detail="limit must be 1-100 and offset must be non-negative.")
         with _connect(db_path) as db:
