@@ -646,7 +646,8 @@ def test_wordpress_apply_requires_verified_project_domain(tmp_path, monkeypatch)
 
 
 
-def test_wordpress_post_lock_requires_explicit_manual_resolution(tmp_path, monkeypatch):
+def test_wordpress_post_lock_resolution_is_rate_limited(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_WORDPRESS_LOCK_RESOLUTIONS_PER_HOUR", "1")
     client = setup_client(tmp_path, monkeypatch)
     organization_id, session, cookies = identity(
         client, "wp-lock-manual-resolution", write_enabled=True,
@@ -659,6 +660,28 @@ def test_wordpress_post_lock_requires_explicit_manual_resolution(tmp_path, monke
                VALUES (?, 'https://example.com', 7, 'stuck-lock',
                        'needs_reconciliation', NULL, 'uncertain update',
                        '2026-12-01T00:00:00+00:00', '2026-12-01T00:00:00+00:00')""",
+            (organization_id,),
+        )
+        db.commit()
+        api.consume_rate_limit(
+            db, subject_type="organization", subject_id=organization_id,
+            bucket="wordpress-lock-resolution/hour", limit=1, window_seconds=3600,
+        )
+    blocked = client.post(
+        "/v1/integrations/wordpress/posts/7/resolve-lock",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"confirm_manual_review": True, "comment": "Inspected live post manually."},
+    )
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) > 0
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM wordpress_post_locks WHERE post_id = 7"
+        ).fetchone()[0] == 1
+        db.execute(
+            "DELETE FROM api_rate_limits WHERE subject_type = 'organization' "
+            "AND subject_id = ? AND bucket = 'wordpress-lock-resolution/hour'",
             (organization_id,),
         )
     response = client.post(

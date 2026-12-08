@@ -5950,6 +5950,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 status_code=400,
                 detail="Confirm that the WordPress post was manually inspected before resolving the lock.",
             )
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="wordpress-lock-resolution/hour",
+            setting="RANKBRIDGE_WORDPRESS_LOCK_RESOLUTIONS_PER_HOUR",
+            default=10,
+            window_seconds=3600,
+        )
         from .wordpress import get_wordpress_connection
         connection = None
         with _connect(db_path) as db:
