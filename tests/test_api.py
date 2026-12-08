@@ -643,3 +643,42 @@ def test_team_member_reads_are_rate_limited(tmp_path, monkeypatch):
         blocked = client.get("/v1/team/members", headers=browser_headers)
         assert blocked.status_code == 429
         assert int(blocked.headers["Retry-After"]) > 0
+
+
+def test_team_invitation_creation_is_rate_limited(tmp_path, monkeypatch):
+    from rankbridge.browser_auth import create_browser_session
+    from rankbridge.tenancy import create_organization
+
+    monkeypatch.setenv("RANKBRIDGE_TEAM_INVITATION_CREATES_PER_HOUR", "1")
+    application = api.create_app(
+        api_key=API_KEY,
+        database_path=str(tmp_path / "team-invitation-create-limit.sqlite3"),
+    )
+
+    with TestClient(application) as client:
+        with api._connect(client.app.state.database_path) as db:
+            organization_id, user_id = create_organization(
+                db, name="Invitation Limit Org", identity_provider="test-oidc",
+                external_subject="team-invite-owner", email="owner@example.test",
+            )
+            session, session_token = create_browser_session(
+                db, user_id=user_id, organization_id=organization_id,
+            )
+        browser_cookies = {"rb_session": session_token, "rb_csrf": session.csrf_token}
+        csrf_headers = {"X-CSRF-Token": session.csrf_token}
+        payload = {"email": "new-member@example.test", "role": "member"}
+
+        first = client.post(
+            "/v1/team/invitations", cookies=browser_cookies,
+            headers=csrf_headers, json=payload,
+        )
+        assert first.status_code == 201
+        assert first.json()["email"] == "new-member@example.test"
+        assert first.json()["delivery"] == "manual"
+
+        blocked = client.post(
+            "/v1/team/invitations", cookies=browser_cookies,
+            headers=csrf_headers, json=payload,
+        )
+        assert blocked.status_code == 429
+        assert int(blocked.headers["Retry-After"]) > 0
