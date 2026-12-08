@@ -2609,6 +2609,27 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 headers={"Retry-After": str(exc.retry_after)},
             ) from exc
 
+    def _apply_scoped_rate_limit(*, subject_type: str, subject_id: str, bucket: str, setting: str, default: int, window_seconds: int) -> None:
+        limit = _rate_limit_value(setting, default)
+        try:
+            if redis_limiter is not None:
+                redis_limiter.consume(
+                    subject_type=subject_type, subject_id=subject_id, bucket=bucket,
+                    limit=limit, window_seconds=window_seconds,
+                )
+            else:
+                with _connect(db_path) as db:
+                    consume_rate_limit(
+                        db, subject_type=subject_type, subject_id=subject_id,
+                        bucket=bucket, limit=limit, window_seconds=window_seconds,
+                    )
+        except RateLimitExceeded as exc:
+            raise HTTPException(
+                status_code=429,
+                detail="Domain verification rate limit exceeded. Retry after the indicated delay.",
+                headers={"Retry-After": str(exc.retry_after)},
+            ) from exc
+
     def _apply_request_rate_limits(
         principal: RequestPrincipal, request: Request, response: Response
     ) -> None:
@@ -2870,6 +2891,12 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 else:
                     raise HTTPException(status_code=422, detail="DNS TXT verification requires a domain hostname, not an IP address.")
             origin = f"{parsed.scheme}://{parsed.netloc}" if payload.method == "https_file" else ""
+            _apply_scoped_rate_limit(
+                subject_type="project", subject_id=project_id,
+                bucket="domain-verification/create-hour",
+                setting="RANKBRIDGE_DOMAIN_VERIFICATION_CREATIONS_PER_HOUR",
+                default=5, window_seconds=3600,
+            )
             verification_id = str(uuid.uuid4())
             token = secrets.token_urlsafe(32)
             verification_path = (
@@ -2988,6 +3015,12 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     (verification_id,),
                 )
             raise HTTPException(status_code=410, detail="Domain verification challenge expired. Create a new challenge.")
+        _apply_scoped_rate_limit(
+            subject_type="verification", subject_id=verification_id,
+            bucket="domain-verification/verify-minute",
+            setting="RANKBRIDGE_DOMAIN_VERIFICATION_ATTEMPTS_PER_MINUTE",
+            default=10, window_seconds=60,
+        )
         if row["method"] == "dns_txt":
             record_name = "_rankbridge-verification." + row["hostname"]
             try:
