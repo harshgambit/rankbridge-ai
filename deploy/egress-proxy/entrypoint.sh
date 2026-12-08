@@ -26,12 +26,26 @@ for raw_host in ${RANKBRIDGE_API_EGRESS_ALLOWED_HOSTS:-}; do
             exit 1
             ;;
     esac
-    case "$host" in
-        -*|*.-*|*-.*|*-)
-            echo "Invalid DNS label in API egress allowlist entry: $raw_host" >&2
+    if [ "${#host}" -gt 253 ]; then
+        echo "API egress allowlist hostname exceeds 253 characters: $raw_host" >&2
+        exit 1
+    fi
+    label_ifs=$IFS
+    IFS='.'
+    set -- $host
+    IFS=$label_ifs
+    for label do
+        if [ -z "$label" ] || [ "${#label}" -gt 63 ]; then
+            echo "Invalid DNS label length in API egress allowlist entry: $raw_host" >&2
             exit 1
-            ;;
-    esac
+        fi
+        case "$label" in
+            -*|*-)
+                echo "Invalid DNS label in API egress allowlist entry: $raw_host" >&2
+                exit 1
+                ;;
+        esac
+    done
     printf '%s\n' "$host" >> "$allowed_file"
 done
 set +f
