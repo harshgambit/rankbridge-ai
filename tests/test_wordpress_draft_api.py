@@ -622,3 +622,52 @@ def test_wordpress_post_lock_requires_explicit_manual_resolution(tmp_path, monke
         ).fetchone()
     assert remaining == 0
     assert event["action"] == "integration.wordpress.post_lock.manually_resolved"
+
+
+def test_wordpress_draft_rate_limit_blocks_provider_calls(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_WORDPRESS_DRAFTS_PER_HOUR", "1")
+    client = setup_client(tmp_path, monkeypatch)
+    organization_id, session, cookies = identity(client, "wp-draft-rate-limit")
+    add_audit(client, organization_id)
+    calls = {"wordpress": 0, "ai": 0}
+    post = {
+        "id": 7, "status": "publish",
+        "link": "https://example.com/seo-basics/",
+        "title": {"rendered": ""},
+        "excerpt": {"rendered": "Current excerpt."},
+        "content": {"rendered": "Existing page facts."},
+    }
+
+    def fake_stream(method, url, **kwargs):
+        calls["wordpress"] += 1
+        return nullcontext(SimpleNamespace(
+            raise_for_status=lambda: None,
+            iter_bytes=lambda: [json.dumps(post).encode("utf-8")],
+        ))
+
+    def fake_draft(**kwargs):
+        calls["ai"] += 1
+        return WordPressContentDraft(
+            proposed_title="A factual SEO basics title",
+            proposed_excerpt="A short factual summary.",
+            rationale="Grounded in the existing page.",
+            based_on_finding_codes=["TITLE_MISSING"],
+            limitations=["Review before use."],
+            provider_model="mock-model",
+        )
+
+    monkeypatch.setattr(httpx, "stream", fake_stream)
+    monkeypatch.setattr("rankbridge.wordpress_drafts.draft_wordpress_metadata", fake_draft)
+    request = {
+        "cookies": cookies,
+        "headers": {"X-CSRF-Token": session.csrf_token},
+        "json": {"post_id": 7, "audit_id": "wp-draft-audit"},
+    }
+    first = client.post("/v1/integrations/wordpress/drafts", **request)
+    assert first.status_code == 201
+    assert calls == {"wordpress": 1, "ai": 1}
+
+    second = client.post("/v1/integrations/wordpress/drafts", **request)
+    assert second.status_code == 429
+    assert int(second.headers["Retry-After"]) > 0
+    assert calls == {"wordpress": 1, "ai": 1}
