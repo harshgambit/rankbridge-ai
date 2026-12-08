@@ -325,3 +325,23 @@ def test_gsc_disconnect_is_rate_limited_before_revocation_or_local_changes(clien
                  AND action = 'integration.google_search_console.disconnected'""",
             (organization_id,),
         ).fetchone()[0] == 0
+
+
+def test_gsc_sync_history_is_rate_limited_before_database_read(client, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_GSC_SYNC_HISTORY_READS_PER_HOUR", "1")
+    organization_id, _, cookies = create_browser_identity(
+        client, subject="gsc-sync-history-rate-limit",
+    )
+    with api._connect(client.app.state.database_path) as db:
+        api.consume_rate_limit(
+            db, subject_type="organization", subject_id=organization_id,
+            bucket="google-search-console/sync-history/hour",
+            limit=1, window_seconds=3600,
+        )
+
+    response = client.get(
+        "/v1/integrations/google-search-console/syncs",
+        cookies=cookies,
+    )
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
