@@ -421,7 +421,7 @@ def test_bing_schedule_mutations_are_rate_limited_before_state_changes(tmp_path,
             (schedule_id, organization_id),
         ).fetchone()
         audit_count = db.execute(
-            """SELECT COUNT(*) FROM audit_events
+            """SELECT COUNT(*) FROM tenant_audit_events
                WHERE organization_id = ? AND action = 'integration.bing_webmaster.schedule_resumed'""",
             (organization_id,),
         ).fetchone()[0]
