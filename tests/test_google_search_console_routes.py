@@ -201,3 +201,49 @@ def test_gsc_disconnect_removes_local_token_even_if_google_revocation_fails(clie
             "SELECT 1 FROM gsc_connections WHERE organization_id = ?",
             (organization_id,),
         ).fetchone() is None
+
+
+
+def test_gsc_schedule_mutations_are_rate_limited_before_changes(client, monkeypatch):
+    configure_google(monkeypatch)
+    monkeypatch.setenv("RANKBRIDGE_GSC_SCHEDULE_MUTATIONS_PER_HOUR", "1")
+    organization_id, session, cookies = create_browser_identity(
+        client, subject="gsc-schedule-mutation-limit",
+    )
+    from rankbridge.google_search_console import save_gsc_connection
+    with api._connect(client.app.state.database_path) as db:
+        save_gsc_connection(
+            db, organization_id=organization_id, user_id=session.user_id,
+            refresh_token="gsc-refresh-token", encryption_key=ENCRYPTION_KEY,
+        )
+        api.consume_rate_limit(
+            db, subject_type="organization", subject_id=organization_id,
+            bucket="google-search-console/schedule-mutations/hour",
+            limit=1, window_seconds=3600,
+        )
+
+    response = client.post(
+        "/v1/integrations/google-search-console/schedules",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={
+            "site_url": "https://example.com/",
+            "dimension": "query",
+            "row_limit": 100,
+            "lookback_days": 7,
+            "frequency_hours": 24,
+        },
+    )
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM gsc_sync_schedules WHERE organization_id = ?",
+            (organization_id,),
+        ).fetchone()[0] == 0
+        assert db.execute(
+            """SELECT COUNT(*) FROM tenant_audit_events
+               WHERE organization_id = ?
+                 AND action = 'integration.google_search_console.schedule_created'""",
+            (organization_id,),
+        ).fetchone()[0] == 0
