@@ -384,3 +384,55 @@ def test_bing_schedule_api_enforces_workspace_cap_and_disconnect_pauses(tmp_path
             (organization_id,),
         ).fetchall()
     assert rows and all(row["enabled"] == 0 and row["worker_id"] is None for row in rows)
+
+
+
+def test_bing_manual_sync_is_rate_limited_before_provider_requests(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_BING_SYNCS_PER_HOUR", "1")
+    client = configured_client(tmp_path, monkeypatch)
+    _, _, session, cookies = create_browser_user(
+        client, subject="bing-sync-rate-limit", connected=True,
+    )
+    calls = {"post": 0, "get": 0}
+
+    def fake_post(url, **kwargs):
+        calls["post"] += 1
+        return SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"access_token": "limited-bing-access"},
+        )
+
+    def fake_get(url, **kwargs):
+        calls["get"] += 1
+        if url.endswith("/GetUserSites"):
+            return SimpleNamespace(
+                raise_for_status=lambda: None,
+                json=lambda: {"d": [{"Url": "https://example.com/"}]},
+            )
+        return SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"d": []},
+        )
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx, "get", fake_get)
+    payload = {
+        "site_url": "https://example.com/",
+        "start_date": "2026-11-01",
+        "end_date": "2026-11-30",
+    }
+    headers = {"X-CSRF-Token": session.csrf_token}
+    first = client.post(
+        "/v1/integrations/bing-webmaster/sync",
+        cookies=cookies, headers=headers, json=payload,
+    )
+    assert first.status_code == 201
+    calls_after_first = dict(calls)
+
+    second = client.post(
+        "/v1/integrations/bing-webmaster/sync",
+        cookies=cookies, headers=headers, json=payload,
+    )
+    assert second.status_code == 429
+    assert int(second.headers["Retry-After"]) > 0
+    assert calls == calls_after_first

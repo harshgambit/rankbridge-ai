@@ -79,6 +79,7 @@ encryption, consent, rate limits and integration tests using mocked providers.
 - [x] DNS TXT verification as an alternative method.
 - [x] Single-node SQLite online backup, integrity check and guarded restore CLI.
 - [x] Add persistent organization/operator API request limits and a separate hourly audit-submission throttle with 429/Retry-After responses.
+- [x] Add independent per-organization hourly limits for manual Google Search Console and Bing Webmaster syncs; reject excess requests before provider token refresh or outbound calls.
 - [ ] Expand quotas and abuse controls, scheduled offsite backups, deletion/export workflows and hosted disaster recovery.
 
 **Security boundary:** the operator key remains a privileged all-tenant
