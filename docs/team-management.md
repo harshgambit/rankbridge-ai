@@ -51,5 +51,9 @@ password: do not put it in logs, public issue trackers, or analytics.
 
 This is the invitation and membership API foundation, not a complete hosted
 onboarding service. There is no email provider integration or invitation
-resend workflow yet. Hosted deployments should add a trusted delivery provider,
-abuse throttling, and operational monitoring before public launch.
+resend workflow yet. Invitation creation is additionally throttled per organization using the
+`RANKBRIDGE_TEAM_INVITATIONS_PER_HOUR` fixed-window limit (default: 10). The
+limit is enforced by the configured SQLite or Redis rate-limit backend and
+returns HTTP 429 with `Retry-After` when exceeded. Hosted deployments should
+still add a trusted delivery provider and operational monitoring before public
+launch.
