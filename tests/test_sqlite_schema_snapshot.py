@@ -20,7 +20,7 @@ def test_schema_snapshot_captures_full_metadata_without_application_rows(tmp_pat
     tables = {table["name"]: table for table in decoded["tables"]}
 
     assert decoded["format_version"] == 1
-    assert len(tables) == 30
+    assert len(tables) == 31
     assert decoded["integrity_check"] == ["ok"]
     assert decoded["foreign_key_violations"] == []
 
