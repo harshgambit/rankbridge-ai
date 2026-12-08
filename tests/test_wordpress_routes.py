@@ -346,3 +346,56 @@ def test_wordpress_connect_is_rate_limited_before_external_validation_or_storage
                  AND action = 'integration.wordpress.connected'""",
             (organization_id,),
         ).fetchone()[0] == 0
+
+
+def test_wordpress_disconnect_is_rate_limited_before_removal_or_audit(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    monkeypatch.setenv("RANKBRIDGE_WORDPRESS_DISCONNECTS_PER_HOUR", "1")
+    organization_id, session, cookies = browser_identity(client, "wp-disconnect-rate-limit")
+    monkeypatch.setattr(
+        httpx, "get",
+        lambda url, **kwargs: SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {
+                "id": 42, "name": "Site Reviewer", "roles": ["subscriber"],
+                "capabilities": {"read": True},
+            },
+        ),
+    )
+    connected = client.post(
+        "/v1/integrations/wordpress/connect",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={
+            "site_url": "https://example.com",
+            "username": "reviewer",
+            "application_password": "generatedapplicationpassword",
+        },
+    )
+    assert connected.status_code == 201
+
+    with api._connect(client.app.state.database_path) as db:
+        api.consume_rate_limit(
+            db, subject_type="organization", subject_id=organization_id,
+            bucket="wordpress/disconnect/hour", limit=1, window_seconds=3600,
+        )
+
+    response = client.delete(
+        "/v1/integrations/wordpress",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            "SELECT 1 FROM wordpress_connections WHERE organization_id = ?",
+            (organization_id,),
+        ).fetchone() is not None
+        assert db.execute(
+            """SELECT COUNT(*) FROM tenant_audit_events
+               WHERE organization_id = ?
+                 AND action = 'integration.wordpress.disconnected'""",
+            (organization_id,),
+        ).fetchone()[0] == 0
+
