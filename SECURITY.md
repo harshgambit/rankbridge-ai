@@ -54,6 +54,11 @@ Authenticated API requests are limited per organization in the single-node SQLit
 Anonymous `/auth/login` and `/auth/callback` requests also use fixed one-minute limits keyed by a SHA-256 digest of the client IP; raw addresses are not stored in the rate-limit table. Defaults are 10 login starts and 20 callbacks per minute per IP. Configure `RANKBRIDGE_OIDC_LOGIN_RATE_LIMIT_PER_MINUTE` and `RANKBRIDGE_OIDC_CALLBACK_RATE_LIMIT_PER_MINUTE` to tune them. The counters use the configured SQLite or Redis backend. The API must sit behind a trusted ingress that overwrites forwarded client-IP headers; do not expose the backend directly to untrusted networks, or clients could spoof their rate-limit identity.
 
 
+## Domain verification abuse controls
+
+Creating domain-verification challenges is limited per project to 5 per hour by default, preventing repeated challenge rotation from invalidating an existing challenge. DNS TXT and HTTPS-file verification checks are limited to 10 attempts per challenge per minute by default. Configure `RANKBRIDGE_DOMAIN_VERIFICATION_CREATIONS_PER_HOUR` and `RANKBRIDGE_DOMAIN_VERIFICATION_ATTEMPTS_PER_MINUTE` to tune these fixed-window limits. Both limits use the configured SQLite or Redis backend; verification attempts are keyed by the opaque challenge ID, not by the submitted token.
+
+
 ## Shared rate limiting
 
 Local single-process development uses the SQLite fixed-window limiter. Compose enables
