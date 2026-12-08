@@ -41,6 +41,10 @@ The self-hosted API requires a random `RANKBRIDGE_API_KEY` of at least 24 charac
 - Non-Compose deployments must apply equivalent API/worker-to-proxy and DNS-relay network policy plus a separately controlled ingress path. Provider-specific destination allowlists and production DNS-rebinding/IPv6 validation remain required.
 
 
+## Search visibility sync limits
+
+Manual Google Search Console and Bing Webmaster syncs are limited to 20 requests per organization per hour by default. Each integration has an independent fixed-window bucket backed by the configured SQLite or Redis rate-limit backend. The limit is checked before refreshing provider credentials or making outbound provider requests. Configure `RANKBRIDGE_GSC_SYNCS_PER_HOUR` and `RANKBRIDGE_BING_SYNCS_PER_HOUR` to adjust the limits.
+
 ## Database backups
 
 The `rankbridge db-backup` command uses SQLite's online backup API, checks integrity before publishing the file, writes through a temporary file and restricts permissions to the owner where supported. Backup files contain tenant data and encrypted integration credentials; encrypt them at rest and in transit, restrict access, store copies off-host and apply a retention policy. The `db-restore` command verifies the source before replacing a target, but operators must stop the API and worker before restoring the live database. Scheduled offsite backups, tested disaster recovery and hosted retention controls are not provided by these CLI commands.
