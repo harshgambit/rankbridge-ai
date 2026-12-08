@@ -276,6 +276,7 @@ def test_wordpress_ai_draft_requires_configured_provider(tmp_path, monkeypatch):
 
 
 def test_approved_wordpress_draft_apply_and_rollback_are_explicit_and_verified(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_WORDPRESS_WRITES_PER_HOUR", "1")
     client = setup_client(tmp_path, monkeypatch)
     rate_limit_buckets = []
     consume_rate_limit = api.consume_rate_limit
@@ -387,6 +388,27 @@ def test_approved_wordpress_draft_apply_and_rollback_are_explicit_and_verified(t
     assert no_confirmation.status_code == 400
     assert write_calls == []
 
+    with api._connect(client.app.state.database_path) as db:
+        consume_rate_limit(
+            db, subject_type="organization", subject_id=organization_id,
+            bucket="wordpress-content-apply/hour", limit=1, window_seconds=3600,
+        )
+    blocked_apply = client.post(
+        f"/v1/integrations/wordpress/drafts/{draft_id}/apply",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"confirm": True},
+    )
+    assert blocked_apply.status_code == 429
+    assert int(blocked_apply.headers["Retry-After"]) > 0
+    assert write_calls == []
+    with api._connect(client.app.state.database_path) as db:
+        db.execute(
+            "DELETE FROM api_rate_limits WHERE subject_type = 'organization' "
+            "AND subject_id = ? AND bucket = 'wordpress-content-apply/hour'",
+            (organization_id,),
+        )
+
     applied = client.post(
         f"/v1/integrations/wordpress/drafts/{draft_id}/apply",
         cookies=cookies,
@@ -407,6 +429,28 @@ def test_approved_wordpress_draft_apply_and_rollback_are_explicit_and_verified(t
         "excerpt": "Approved concise excerpt.",
     }]
     assert client.get("/v1/integrations/wordpress/drafts", cookies=cookies).json()[0]["execution_status"] == "applied"
+
+    writes_before_blocked_rollback = len(write_calls)
+    with api._connect(client.app.state.database_path) as db:
+        consume_rate_limit(
+            db, subject_type="organization", subject_id=organization_id,
+            bucket="wordpress-content-rollback/hour", limit=1, window_seconds=3600,
+        )
+    blocked_rollback = client.post(
+        f"/v1/integrations/wordpress/drafts/{draft_id}/rollback",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"confirm": True},
+    )
+    assert blocked_rollback.status_code == 429
+    assert int(blocked_rollback.headers["Retry-After"]) > 0
+    assert len(write_calls) == writes_before_blocked_rollback
+    with api._connect(client.app.state.database_path) as db:
+        db.execute(
+            "DELETE FROM api_rate_limits WHERE subject_type = 'organization' "
+            "AND subject_id = ? AND bucket = 'wordpress-content-rollback/hour'",
+            (organization_id,),
+        )
 
     rolled_back = client.post(
         f"/v1/integrations/wordpress/drafts/{draft_id}/rollback",
