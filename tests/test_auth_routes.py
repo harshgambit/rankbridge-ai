@@ -52,6 +52,37 @@ def test_login_rejects_non_https_oidc_configuration(client, monkeypatch):
     assert "HTTPS" in response.json()["detail"]
 
 
+def test_oidc_login_is_rate_limited_per_client_ip(client, monkeypatch):
+    values = {
+        "RANKBRIDGE_OIDC_ISSUER": "https://issuer.example.test/",
+        "RANKBRIDGE_OIDC_AUDIENCE": "rankbridge",
+        "RANKBRIDGE_OIDC_JWKS_URI": "https://issuer.example.test/jwks",
+        "RANKBRIDGE_OIDC_AUTHORIZATION_ENDPOINT": "https://issuer.example.test/authorize",
+        "RANKBRIDGE_OIDC_TOKEN_ENDPOINT": "https://issuer.example.test/token",
+        "RANKBRIDGE_OIDC_CLIENT_ID": "rankbridge-client",
+        "RANKBRIDGE_OIDC_CLIENT_SECRET": "test-secret",
+        "RANKBRIDGE_OIDC_REDIRECT_URI": "https://app.example.test/auth/callback",
+        "RANKBRIDGE_OIDC_LOGIN_RATE_LIMIT_PER_MINUTE": "1",
+    }
+    for key, value in values.items():
+        monkeypatch.setenv(key, value)
+
+    first = client.get("/auth/login", follow_redirects=False)
+    assert first.status_code == 302
+    limited = client.get("/auth/login", follow_redirects=False)
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) > 0
+
+
+def test_oidc_callback_is_rate_limited_even_for_invalid_requests(client, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_OIDC_CALLBACK_RATE_LIMIT_PER_MINUTE", "1")
+    first = client.get("/auth/callback")
+    assert first.status_code == 400
+    limited = client.get("/auth/callback")
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) > 0
+
+
 def create_session(client):
     with api._connect(client.app.state.database_path) as db:
         org_id, user_id = create_organization(
