@@ -73,7 +73,7 @@ encryption, consent, rate limits and integration tests using mocked providers.
 - [x] Provider-neutral RS256 OIDC ID-token verification.
 - [x] OIDC authorization-code flow with PKCE, one-time state/nonce storage,
   secure browser sessions, CSRF defenses and logout.
-- [ ] Replace the privileged operator-key model for hosted deployments.
+- [x] Add an explicit hosted mode that disables the all-tenant operator key while preserving tenant API-key and OIDC session authentication; operator-only maintenance routes are unavailable in this mode.
 - [ ] Invitations and team management.
 - [x] Exact-host project ownership verification via one-time HTTPS well-known file challenge.
 - [x] DNS TXT verification as an alternative method.
@@ -81,8 +81,11 @@ encryption, consent, rate limits and integration tests using mocked providers.
 - [x] Add persistent organization/operator API request limits and a separate hourly audit-submission throttle with 429/Retry-After responses.
 - [ ] Expand quotas and abuse controls, scheduled offsite backups, deletion/export workflows and hosted disaster recovery.
 
-**Security boundary:** the configured operator key remains a privileged
-all-tenant credential. The initial browser OIDC flow is self-hosted; hosted SaaS
+**Security boundary:** the operator key remains a privileged all-tenant
+credential in the backward-compatible self-hosted default. Hosted deployments
+can disable it with `RANKBRIDGE_OPERATOR_KEY_ENABLED=false`; this also disables
+operator-only maintenance routes, while tenant API keys and OIDC sessions
+remain available. The initial browser OIDC flow is self-hosted; hosted SaaS
 hardening, invitations, domain verification and independent security review
 remain required before public SaaS exposure.
 

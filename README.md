@@ -136,9 +136,11 @@ The API provides:
 - `GET /v1/audits/{audit_id}/progress` — read the latest durable crawl stage and page counters
 - `GET /v1/audits/{audit_id}/progress/stream` — receive persisted progress updates as authenticated server-sent events
 
-Send `Authorization: Bearer $RANKBRIDGE_API_KEY` with every `/v1` request. The server refuses to start without a configured key of at least 24 characters. SQLite persists project and audit history.
+In the default self-hosted mode, send `Authorization: Bearer $RANKBRIDGE_API_KEY` with `/v1` requests. The server requires a key of at least 24 characters. SQLite persists project and audit history.
 
-**Tenant API-key access:** the API also accepts the per-organization keys created by the tenant-key management primitives. Tenant keys are checked for expiry/revocation and their scopes are enforced; project creation, listing, detail, audit submission, history and report retrieval are organization-scoped. A tenant cannot distinguish another organization's resource from a missing resource (404). The configured `RANKBRIDGE_API_KEY` remains a privileged operator key that can access all organizations for local administration and backward compatibility. Keep it secret and never give it to a tenant.
+**Tenant API-key access:** the API also accepts per-organization keys. Tenant keys are checked for expiry/revocation and their scopes are enforced; project, audit and history resources remain organization-scoped. A tenant cannot distinguish another organization's resource from a missing resource (404). By default, `RANKBRIDGE_API_KEY` is a privileged operator key that can access all organizations; keep it secret and never give it to a tenant.
+
+**Hosted multi-tenant mode:** set `RANKBRIDGE_OPERATOR_KEY_ENABLED=false` to disable the all-tenant operator credential. The server then starts without `RANKBRIDGE_API_KEY`; tenant API keys and OIDC browser sessions continue to authenticate normally. Requests using the former operator key are rejected, and routes reserved for the operator become unavailable. This is the recommended starting point for hosted deployments that do not need global maintenance access. The default remains `true` for backward compatibility.
 
 Audit jobs and their latest progress snapshots are persisted in SQLite. Run the dedicated worker process alongside the API; expired leases are recovered after a worker restart, and crawl counters are retained while the job resumes. The dashboard consumes the authenticated progress event stream and displays real stage/page counts without inventing a percentage. Clients can reconnect with the `after_id` query parameter to resume from a previously received event ID. This is still a single-node SQLite queue, not a horizontally scalable multi-host worker system.
 
@@ -459,9 +461,11 @@ as a non-root user, stores SQLite data in a named persistent volume, exposes a
 health check, and binds the published port to localhost by default.
 
 1. Copy `.env.example` to `.env`.
-2. Generate a random `RANKBRIDGE_API_KEY` and a URL-safe base64 32-byte
-   `RANKBRIDGE_TOKEN_ENCRYPTION_KEY` using the Python commands shown in the
-   environment file. Keep `.env` private; it is git-ignored.
+2. Generate a random `RANKBRIDGE_API_KEY` for the default self-hosted mode,
+   and a URL-safe base64 32-byte `RANKBRIDGE_TOKEN_ENCRYPTION_KEY` using the
+   Python commands shown in the environment file. For hosted multi-tenant mode,
+   set `RANKBRIDGE_OPERATOR_KEY_ENABLED=false` and omit the operator key. Keep
+   `.env` private; it is git-ignored.
 3. Set OIDC/Google/AI variables only for the integrations you enable.
 4. Run:
 
