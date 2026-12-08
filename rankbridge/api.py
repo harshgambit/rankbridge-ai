@@ -4511,6 +4511,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         require_browser_principal(principal)
         require_scope(principal, "audits:write")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="google-search-console/schedule-mutations/hour",
+            setting="RANKBRIDGE_GSC_SCHEDULE_MUTATIONS_PER_HOUR",
+            default=30,
+            window_seconds=3600,
+        )
         settings = gsc_settings()
         from .google_search_console import get_gsc_refresh_token
         now = _now()
@@ -4584,6 +4594,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         require_browser_principal(principal)
         require_scope(principal, "audits:write")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="google-search-console/schedule-mutations/hour",
+            setting="RANKBRIDGE_GSC_SCHEDULE_MUTATIONS_PER_HOUR",
+            default=30,
+            window_seconds=3600,
+        )
         with _connect(db_path) as db:
             cursor = db.execute(
                 """UPDATE gsc_sync_schedules SET enabled = 0, updated_at = ?
@@ -4604,6 +4624,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         require_browser_principal(principal)
         require_scope(principal, "audits:write")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="google-search-console/schedule-mutations/hour",
+            setting="RANKBRIDGE_GSC_SCHEDULE_MUTATIONS_PER_HOUR",
+            default=30,
+            window_seconds=3600,
+        )
         now = _now()
         with _connect(db_path) as db:
             active = db.execute(
@@ -4644,6 +4674,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         require_browser_principal(principal)
         require_scope(principal, "audits:write")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="google-search-console/schedule-mutations/hour",
+            setting="RANKBRIDGE_GSC_SCHEDULE_MUTATIONS_PER_HOUR",
+            default=30,
+            window_seconds=3600,
+        )
         with _connect(db_path) as db:
             cursor = db.execute(
                 "DELETE FROM gsc_sync_schedules WHERE id = ? AND organization_id = ?",
