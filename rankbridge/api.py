@@ -1525,13 +1525,6 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             raise HTTPException(status_code=404, detail="Audit not found.")
         if not row["report_json"]:
             raise HTTPException(status_code=409, detail="Audit must be completed before AI analysis.")
-        _apply_scoped_rate_limit(
-            subject_type="organization",
-            subject_id=principal.organization_id or principal.actor_user_id or "unknown",
-            bucket="ai-analysis/hour",
-            setting="RANKBRIDGE_AI_ANALYSES_PER_HOUR",
-            default=10, window_seconds=3600,
-        )
         report = AuditReport.model_validate_json(row["report_json"])
         try:
             from .ai_analysis import AIConfigurationError, analyze_report_with_ai
@@ -4950,6 +4943,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             raise HTTPException(status_code=404, detail="Audit not found.")
         if not row["report_json"]:
             raise HTTPException(status_code=409, detail="Audit must be completed before AI analysis.")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="ai-analysis/hour",
+            setting="RANKBRIDGE_AI_ANALYSES_PER_HOUR",
+            default=10,
+            window_seconds=3600,
+        )
         report = AuditReport.model_validate_json(row["report_json"])
         try:
             from .ai_analysis import AIConfigurationError, analyze_report_with_ai
