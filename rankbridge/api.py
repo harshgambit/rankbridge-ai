@@ -5939,6 +5939,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         require_browser_principal(principal)
         require_scope(principal, "audits:write")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="wordpress-content-rollback/hour",
+            setting="RANKBRIDGE_WORDPRESS_WRITES_PER_HOUR",
+            default=10,
+            window_seconds=3600,
+        )
         if not payload.confirm:
             raise HTTPException(status_code=400, detail="Explicit confirmation is required before rolling back WordPress.")
         encryption_key = wordpress_encryption_key()
@@ -5965,16 +5975,6 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             raise HTTPException(status_code=409, detail="Reconnect to the original WordPress site before rollback.")
         if not wordpress_staging_write_allowed(connection.site_url):
             raise HTTPException(status_code=403, detail="WordPress rollback is blocked because this host is not in RANKBRIDGE_WORDPRESS_STAGING_HOSTS.")
-        _apply_scoped_rate_limit(
-            subject_type="operator" if principal.operator else "organization",
-            subject_id="operator" if principal.operator else (
-                principal.organization_id or principal.actor_user_id or "unknown"
-            ),
-            bucket="wordpress-content-rollback/hour",
-            setting="RANKBRIDGE_WORDPRESS_WRITES_PER_HOUR",
-            default=10,
-            window_seconds=3600,
-        )
         from .wordpress import (
             acquire_wordpress_post_lock, release_wordpress_post_lock,
             mark_wordpress_post_lock_needs_reconciliation,
