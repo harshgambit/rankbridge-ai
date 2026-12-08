@@ -247,3 +247,62 @@ def test_team_invitation_resend_is_rate_limited(tmp_path, monkeypatch):
     )
     assert blocked.status_code == 429
     assert int(blocked.headers["Retry-After"]) > 0
+
+def test_team_invitation_resend_rejects_a_concurrent_token_rotation(tmp_path, monkeypatch):
+    from rankbridge.team_management import rotate_invitation_token
+
+    client = make_client(tmp_path, monkeypatch)
+    org, owner, _, _ = setup_workspace(client)
+    session, cookies = make_session(client, owner, org)
+    created = client.post(
+        "/v1/team/invitations", cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"email": "race-resend@example.test"},
+    )
+    assert created.status_code == 201
+    invitation_id = created.json()["invitation_id"]
+    database_path = client.app.state.database_path
+
+    class ConcurrentRotation:
+        def __init__(self, connection):
+            self.connection = connection
+            self.rotated = False
+
+        def __enter__(self):
+            self.connection.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self.connection.__exit__(*args)
+
+        def execute(self, sql, parameters=()):
+            result = self.connection.execute(sql, parameters)
+            if (
+                not self.rotated
+                and "SELECT email, role, expires_at, token_hash" in sql
+            ):
+                self.rotated = True
+                with api._connect(database_path) as competing_db:
+                    competing_db.execute(
+                        "UPDATE organization_invitations SET token_hash = ? WHERE id = ?",
+                        ("concurrent-rotation", invitation_id),
+                    )
+            return result
+
+    with api._connect(database_path) as db:
+        racing_db = ConcurrentRotation(db)
+        import pytest
+        with pytest.raises(ValueError, match="invalid, expired, revoked, or already used"):
+            rotate_invitation_token(
+                racing_db,
+                organization_id=org,
+                actor_user_id=owner,
+                invitation_id=invitation_id,
+            )
+
+    with api._connect(database_path) as db:
+        row = db.execute(
+            "SELECT token_hash FROM organization_invitations WHERE id = ?",
+            (invitation_id,),
+        ).fetchone()
+    assert row["token_hash"] == "concurrent-rotation"
