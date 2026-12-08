@@ -1007,6 +1007,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         """Compare a selected Search Console period with the immediately preceding equal-length period."""
         require_browser_principal(principal)
         require_scope(principal, "audits:read")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="google-search-console/compare-hour",
+            setting="RANKBRIDGE_GSC_COMPARISONS_PER_HOUR",
+            default=20,
+            window_seconds=3600,
+        )
         settings = gsc_settings()
         from .google_search_console import (
             GOOGLE_ANALYTICS_ENDPOINT, GOOGLE_SITES_ENDPOINT, get_gsc_refresh_token,
@@ -4155,6 +4165,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         """Compare a selected Search Console period with the immediately preceding equal-length period."""
         require_browser_principal(principal)
         require_scope(principal, "audits:read")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="google-search-console/compare-hour",
+            setting="RANKBRIDGE_GSC_COMPARISONS_PER_HOUR",
+            default=20,
+            window_seconds=3600,
+        )
         settings = gsc_settings()
         from .google_search_console import (
             GOOGLE_ANALYTICS_ENDPOINT, GOOGLE_SITES_ENDPOINT, get_gsc_refresh_token,

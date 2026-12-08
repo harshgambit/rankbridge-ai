@@ -43,7 +43,7 @@ The self-hosted API requires a random `RANKBRIDGE_API_KEY` of at least 24 charac
 
 ## Search visibility sync limits
 
-Manual Google Search Console and Bing Webmaster syncs are limited to 20 requests per organization per hour by default. Each integration has an independent fixed-window bucket backed by the configured SQLite or Redis rate-limit backend. The limit is checked before refreshing provider credentials or making outbound provider requests. Configure `RANKBRIDGE_GSC_SYNCS_PER_HOUR` and `RANKBRIDGE_BING_SYNCS_PER_HOUR` to adjust the limits.
+Manual Google Search Console and Bing Webmaster syncs are limited to 20 requests per organization per hour by default. Google Search Console period comparisons are separately limited to 20 requests per organization per hour. Each operation has an independent fixed-window bucket backed by the configured SQLite or Redis rate-limit backend. Limits are checked before refreshing provider credentials or making outbound provider requests. Configure `RANKBRIDGE_GSC_SYNCS_PER_HOUR`, `RANKBRIDGE_GSC_COMPARISONS_PER_HOUR` and `RANKBRIDGE_BING_SYNCS_PER_HOUR` to adjust the limits.
 
 ## Database backups
 
