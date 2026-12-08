@@ -5336,6 +5336,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         require_browser_principal(principal)
         require_scope(principal, "audits:read")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="wordpress/content-read/hour",
+            setting="RANKBRIDGE_WORDPRESS_CONTENT_READS_PER_HOUR",
+            default=60,
+            window_seconds=3600,
+        )
         if page < 1 or page > 1000 or per_page < 1 or per_page > 50:
             raise HTTPException(status_code=422, detail="page must be 1-1000 and per_page must be 1-50.")
         encryption_key = wordpress_encryption_key()
