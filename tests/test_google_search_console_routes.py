@@ -345,3 +345,33 @@ def test_gsc_sync_history_is_rate_limited_before_database_read(client, monkeypat
     )
     assert response.status_code == 429
     assert int(response.headers["Retry-After"]) > 0
+
+
+
+def test_bing_sync_history_is_rate_limited_before_history_query(client, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_BING_SYNC_HISTORY_READS_PER_HOUR", "1")
+    organization_id, _, cookies = create_browser_identity(
+        client, subject="bing-sync-history-rate-limit",
+    )
+    with api._connect(client.app.state.database_path) as db:
+        api.consume_rate_limit(
+            db, subject_type="organization", subject_id=organization_id,
+            bucket="bing-webmaster/sync-history/hour",
+            limit=1, window_seconds=3600,
+        )
+
+    original_connect = api._connect
+    connect_calls = []
+
+    def counted_connect(*args, **kwargs):
+        connect_calls.append(args[0] if args else None)
+        return original_connect(*args, **kwargs)
+
+    monkeypatch.setattr(api, "_connect", counted_connect)
+    response = client.get(
+        "/v1/integrations/bing-webmaster/history",
+        cookies=cookies,
+    )
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
+    assert len(connect_calls) == 1
