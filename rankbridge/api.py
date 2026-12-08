@@ -6567,6 +6567,14 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         principal: RequestPrincipal = Depends(authenticate),
     ):
         require_browser_principal(principal)
+        _apply_scoped_rate_limit(
+            subject_type="organization",
+            subject_id=principal.organization_id,
+            bucket="team/invitations-create/hour",
+            setting="RANKBRIDGE_TEAM_INVITATION_CREATES_PER_HOUR",
+            default=10,
+            window_seconds=3600,
+        )
         from .team_management import create_invitation
         try:
             with _connect(db_path) as db:
