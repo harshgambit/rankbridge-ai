@@ -172,3 +172,27 @@ def test_ai_analysis_api_does_not_leak_provider_exception_details(client, monkey
     )
     assert response.status_code == 502
     assert "private endpoint" not in response.text
+
+
+def test_ai_analysis_is_rate_limited_per_organization(client, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_AI_ANALYSES_PER_HOUR", "1")
+    insert_audit(client, audit_id="audit-rate-limited")
+    calls = []
+
+    def fake_analysis(report):
+        calls.append(report.target)
+        return sample_analysis()
+
+    monkeypatch.setattr(
+        "rankbridge.ai_analysis.analyze_report_with_ai", fake_analysis,
+    )
+    headers = {"Authorization": f"Bearer {API_KEY}"}
+    endpoint = "/v1/audits/audit-rate-limited/analyze-ai"
+
+    first = client.post(endpoint, headers=headers)
+    second = client.post(endpoint, headers=headers)
+
+    assert first.status_code == 201
+    assert second.status_code == 429
+    assert int(second.headers["Retry-After"]) > 0
+    assert calls == ["https://example.com/"]
