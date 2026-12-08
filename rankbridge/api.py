@@ -2581,6 +2581,34 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             raise RuntimeError(f"{name} must be a positive integer.")
         return value
 
+    def _apply_oidc_rate_limit(request: Request, *, bucket: str, setting: str, default: int) -> None:
+        """Limit anonymous OIDC traffic by client IP without persisting raw addresses."""
+        client_host = request.client.host if request.client else "unknown"
+        try:
+            client_host = str(ipaddress.ip_address(client_host))
+        except ValueError:
+            client_host = client_host[:255] or "unknown"
+        subject_id = hashlib.sha256(client_host.encode("utf-8")).hexdigest()
+        limit = _rate_limit_value(setting, default)
+        try:
+            if redis_limiter is not None:
+                redis_limiter.consume(
+                    subject_type="ip", subject_id=subject_id, bucket=bucket,
+                    limit=limit, window_seconds=60,
+                )
+            else:
+                with _connect(db_path) as db:
+                    consume_rate_limit(
+                        db, subject_type="ip", subject_id=subject_id,
+                        bucket=bucket, limit=limit, window_seconds=60,
+                    )
+        except RateLimitExceeded as exc:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many authentication requests. Retry after the indicated delay.",
+                headers={"Retry-After": str(exc.retry_after)},
+            ) from exc
+
     def _apply_request_rate_limits(
         principal: RequestPrincipal, request: Request, response: Response
     ) -> None:
@@ -5883,7 +5911,11 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         }
 
     @app.get("/auth/login", include_in_schema=False)
-    def auth_login():
+    def auth_login(request: Request):
+        _apply_oidc_rate_limit(
+            request, bucket="oidc/login/minute",
+            setting="RANKBRIDGE_OIDC_LOGIN_RATE_LIMIT_PER_MINUTE", default=10,
+        )
         from .browser_auth import create_login_transaction
         settings = oidc_settings()
         with _connect(db_path) as db:
@@ -5905,6 +5937,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
 
     @app.get("/auth/callback", include_in_schema=False)
     def auth_callback(
+        request: Request,
         code: str | None = None,
         state: str | None = None,
         error: str | None = None,
@@ -5912,6 +5945,10 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         from fastapi.responses import RedirectResponse
         from .browser_auth import consume_login_transaction, create_browser_session
+        _apply_oidc_rate_limit(
+            request, bucket="oidc/callback/minute",
+            setting="RANKBRIDGE_OIDC_CALLBACK_RATE_LIMIT_PER_MINUTE", default=20,
+        )
         if error or not code or not state:
             raise HTTPException(status_code=400, detail="OIDC login was not completed.")
         # The browser cookie binds the callback to the initiating browser; parse
