@@ -661,21 +661,24 @@ def test_team_invitation_creation_is_rate_limited(tmp_path, monkeypatch):
                 db, name="Invitation Limit Org", identity_provider="test-oidc",
                 external_subject="team-invite-owner", email="owner@example.test",
             )
-            _, session_token = create_browser_session(
+            session, session_token = create_browser_session(
                 db, user_id=user_id, organization_id=organization_id,
             )
-        browser_headers = {"Cookie": f"rb_session={session_token}"}
+        browser_cookies = {"rb_session": session_token, "rb_csrf": session.csrf_token}
+        csrf_headers = {"X-CSRF-Token": session.csrf_token}
         payload = {"email": "new-member@example.test", "role": "member"}
 
         first = client.post(
-            "/v1/team/invitations", headers=browser_headers, json=payload,
+            "/v1/team/invitations", cookies=browser_cookies,
+            headers=csrf_headers, json=payload,
         )
         assert first.status_code == 201
         assert first.json()["email"] == "new-member@example.test"
         assert first.json()["delivery"] == "manual"
 
         blocked = client.post(
-            "/v1/team/invitations", headers=browser_headers, json=payload,
+            "/v1/team/invitations", cookies=browser_cookies,
+            headers=csrf_headers, json=payload,
         )
         assert blocked.status_code == 429
         assert int(blocked.headers["Retry-After"]) > 0
