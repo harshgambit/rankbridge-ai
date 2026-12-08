@@ -3751,6 +3751,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         require_browser_principal(principal)
         require_scope(principal, "audits:write")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="bing-webmaster/sync-hour",
+            setting="RANKBRIDGE_BING_SYNCS_PER_HOUR",
+            default=20,
+            window_seconds=3600,
+        )
         settings = bing_settings()
         from .bing_webmaster import get_bing_refresh_token
         now = _now()
@@ -4401,6 +4411,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         require_browser_principal(principal)
         require_scope(principal, "audits:write")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="google-search-console/sync-hour",
+            setting="RANKBRIDGE_GSC_SYNCS_PER_HOUR",
+            default=20,
+            window_seconds=3600,
+        )
         settings = gsc_settings()
         from .google_search_console import get_gsc_refresh_token
         now = _now()
