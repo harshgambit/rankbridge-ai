@@ -6724,6 +6724,14 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         principal: RequestPrincipal = Depends(authenticate),
     ):
         require_browser_principal(principal)
+        _apply_scoped_rate_limit(
+            subject_type="organization",
+            subject_id=principal.organization_id,
+            bucket="team/member-role-changes/hour",
+            setting="RANKBRIDGE_TEAM_MEMBER_ROLE_CHANGES_PER_HOUR",
+            default=30,
+            window_seconds=3600,
+        )
         from .team_management import change_member_role
         try:
             with _connect(db_path) as db:
@@ -6752,6 +6760,14 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         principal: RequestPrincipal = Depends(authenticate),
     ):
         require_browser_principal(principal)
+        _apply_scoped_rate_limit(
+            subject_type="organization",
+            subject_id=principal.organization_id,
+            bucket="team/member-removals/hour",
+            setting="RANKBRIDGE_TEAM_MEMBER_REMOVALS_PER_HOUR",
+            default=20,
+            window_seconds=3600,
+        )
         from .team_management import remove_member
         try:
             with _connect(db_path) as db:
