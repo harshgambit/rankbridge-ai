@@ -2638,7 +2638,12 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         response.headers["X-RateLimit-Remaining"] = str(state.remaining)
         response.headers["X-RateLimit-Reset"] = str(state.reset_at)
 
-        if request.method == "POST" and request.url.path.rstrip("/") == "/v1/team/invitations":
+        invitation_path = request.url.path.rstrip("/")
+        if request.method == "POST" and (
+            invitation_path == "/v1/team/invitations"
+            or invitation_path.endswith("/resend")
+            and invitation_path.startswith("/v1/team/invitations/")
+        ):
             invitation_hourly = _rate_limit_value(
                 "RANKBRIDGE_TEAM_INVITATIONS_PER_HOUR", 10
             )
@@ -6113,6 +6118,38 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             "role": payload.role,
             "token": token,
             "expires_at": invitation["expires_at"],
+            "delivery": "manual",
+        }
+
+    @app.post("/v1/team/invitations/{invitation_id}/resend", dependencies=auth)
+    def resend_team_invitation(
+        invitation_id: str,
+        principal: RequestPrincipal = Depends(authenticate),
+    ):
+        require_browser_principal(principal)
+        from .team_management import rotate_invitation_token
+        try:
+            with _connect(db_path) as db:
+                token, email, role, expires_at = rotate_invitation_token(
+                    db, organization_id=principal.organization_id,
+                    actor_user_id=principal.actor_user_id,
+                    invitation_id=invitation_id,
+                )
+                record_tenant_event(
+                    db, principal, action="team.invitation.resent",
+                    resource_type="team_invitation", resource_id=invitation_id,
+                    metadata={"role": role},
+                )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {
+            "invitation_id": invitation_id,
+            "email": email,
+            "role": role,
+            "token": token,
+            "expires_at": expires_at,
             "delivery": "manual",
         }
 
