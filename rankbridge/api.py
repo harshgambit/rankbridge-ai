@@ -3654,6 +3654,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     def bing_status(principal: RequestPrincipal = Depends(authenticate)):
         require_browser_principal(principal)
         require_scope(principal, "audits:read")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="bing-webmaster/status-read/hour",
+            setting="RANKBRIDGE_BING_STATUS_READS_PER_HOUR",
+            default=120,
+            window_seconds=3600,
+        )
         with _connect(db_path) as db:
             row = db.execute(
                 "SELECT 1 FROM bing_connections WHERE organization_id = ?",
