@@ -162,3 +162,26 @@ def test_team_api_does_not_expose_other_organizations(tmp_path, monkeypatch):
     listed = client.get("/v1/team/members", cookies=cookies)
     assert listed.status_code == 200
     assert all(row["user_id"] != other_owner for row in listed.json()["members"])
+
+
+def test_team_invitation_creation_is_rate_limited_per_organization(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_TEAM_INVITATIONS_PER_HOUR", "2")
+    client = make_client(tmp_path, monkeypatch)
+    org, owner, _, _ = setup_workspace(client)
+    session, cookies = make_session(client, owner, org)
+    headers = {"X-CSRF-Token": session.csrf_token}
+
+    for address in ("first@example.test", "second@example.test"):
+        response = client.post(
+            "/v1/team/invitations", cookies=cookies, headers=headers,
+            json={"email": address},
+        )
+        assert response.status_code == 201
+        assert response.headers["X-Team-Invitation-RateLimit-Limit"] == "2"
+
+    blocked = client.post(
+        "/v1/team/invitations", cookies=cookies, headers=headers,
+        json={"email": "third@example.test"},
+    )
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) > 0

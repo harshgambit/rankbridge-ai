@@ -2638,6 +2638,20 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         response.headers["X-RateLimit-Remaining"] = str(state.remaining)
         response.headers["X-RateLimit-Reset"] = str(state.reset_at)
 
+        if request.method == "POST" and request.url.path.rstrip("/") == "/v1/team/invitations":
+            invitation_hourly = _rate_limit_value(
+                "RANKBRIDGE_TEAM_INVITATIONS_PER_HOUR", 10
+            )
+            try:
+                invitation_state = consume(
+                    "team-invitations/hour", invitation_hourly, 3600
+                )
+            except RateLimitExceeded as exc:
+                raise rate_limited(exc) from exc
+            response.headers["X-Team-Invitation-RateLimit-Limit"] = str(invitation_state.limit)
+            response.headers["X-Team-Invitation-RateLimit-Remaining"] = str(invitation_state.remaining)
+            response.headers["X-Team-Invitation-RateLimit-Reset"] = str(invitation_state.reset_at)
+
         if request.method == "POST" and request.url.path.rstrip("/").endswith("/audits"):
             try:
                 audit_state = consume("audits/hour", audit_hourly, 3600)
