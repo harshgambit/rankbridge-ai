@@ -551,3 +551,31 @@ def test_wordpress_draft_rollback_is_rate_limited_before_connection_or_execution
                  AND action = 'integration.wordpress.content_draft.rolled_back'""",
             (organization_id,),
         ).fetchone()[0] == 0
+
+
+def test_wordpress_lock_resolution_quota_precedes_confirmation_and_connection_lookup(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    monkeypatch.setenv("RANKBRIDGE_WORDPRESS_LOCK_RESOLUTIONS_PER_HOUR", "1")
+    organization_id, session, cookies = browser_identity(client, "wp-lock-resolution-quota-first")
+
+    with api._connect(client.app.state.database_path) as db:
+        api.consume_rate_limit(
+            db, subject_type="organization", subject_id=organization_id,
+            bucket="wordpress-lock-resolution/hour", limit=1, window_seconds=3600,
+        )
+
+    response = client.post(
+        "/v1/integrations/wordpress/posts/42/resolve-lock",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"confirm_manual_review": False, "comment": "Not reviewed"},
+    )
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            """SELECT COUNT(*) FROM tenant_audit_events
+               WHERE organization_id = ?
+                 AND action = 'integration.wordpress.post_lock.manually_resolved'""",
+            (organization_id,),
+        ).fetchone()[0] == 0
