@@ -6670,6 +6670,14 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         principal: RequestPrincipal = Depends(authenticate),
     ):
         require_browser_principal(principal)
+        _apply_scoped_rate_limit(
+            subject_type="user",
+            subject_id=principal.actor_user_id,
+            bucket="team/invitations-accept/hour",
+            setting="RANKBRIDGE_TEAM_INVITATION_ACCEPT_ATTEMPTS_PER_HOUR",
+            default=10,
+            window_seconds=3600,
+        )
         from .team_management import accept_invitation
         from .browser_auth import create_browser_session
         with _connect(db_path) as db:
