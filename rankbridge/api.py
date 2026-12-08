@@ -6095,11 +6095,6 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         """Clear a blocked post lock only after explicit manual inspection."""
         require_browser_principal(principal)
         require_scope(principal, "audits:write")
-        if not payload.confirm_manual_review:
-            raise HTTPException(
-                status_code=400,
-                detail="Confirm that the WordPress post was manually inspected before resolving the lock.",
-            )
         _apply_scoped_rate_limit(
             subject_type="operator" if principal.operator else "organization",
             subject_id="operator" if principal.operator else (
@@ -6110,6 +6105,11 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             default=10,
             window_seconds=3600,
         )
+        if not payload.confirm_manual_review:
+            raise HTTPException(
+                status_code=400,
+                detail="Confirm that the WordPress post was manually inspected before resolving the lock.",
+            )
         from .wordpress import get_wordpress_connection
         connection = None
         with _connect(db_path) as db:
