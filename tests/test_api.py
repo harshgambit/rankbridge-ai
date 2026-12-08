@@ -560,7 +560,6 @@ def test_domain_verification_checks_are_limited_per_challenge(client, monkeypatc
 
 def test_audit_progress_stream_is_rate_limited(tmp_path, monkeypatch):
     monkeypatch.setattr(api, "validate_public_url", lambda value: value)
-    monkeypatch.setattr("rankbridge.worker.process_next_job", lambda *args, **kwargs: None)
     monkeypatch.setenv("RANKBRIDGE_AUDIT_PROGRESS_STREAMS_PER_HOUR", "1")
     application = api.create_app(
         api_key=API_KEY,
@@ -578,7 +577,19 @@ def test_audit_progress_stream_is_rate_limited(tmp_path, monkeypatch):
             headers=headers(), json={"max_pages": 1},
         )
         assert audit.status_code == 202
-        stream_url = f"/v1/audits/{audit.json()['id']}/progress/stream"
+        audit_id = audit.json()["id"]
+        # Make the audit terminal so the SSE response closes immediately.
+        with api._connect(application.state.database_path) as db:
+            db.execute(
+                "UPDATE audits SET status = 'completed', finished_at = 'now' WHERE id = ?",
+                (audit_id,),
+            )
+            db.execute(
+                "UPDATE audit_queue SET status = 'completed', worker_id = NULL, "
+                "lease_expires_at = NULL, updated_at = 'now' WHERE audit_id = ?",
+                (audit_id,),
+            )
+        stream_url = f"/v1/audits/{audit_id}/progress/stream"
 
         first = client.get(stream_url, headers=headers())
         assert first.status_code == 200
