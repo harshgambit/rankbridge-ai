@@ -67,6 +67,8 @@ User-triggered AI audit analysis is limited to 10 runs per organization per hour
 
 Creating WordPress content drafts is limited to 10 requests per organization per hour by default. Configure `RANKBRIDGE_WORDPRESS_DRAFTS_PER_HOUR` to tune the fixed one-hour window. The limit is consumed after the caller's browser session and write scope are verified, before decrypting the WordPress connection or making WordPress/AI provider requests. It uses the configured SQLite or Redis backend; a `429` response includes `Retry-After`.
 
+Applying approved WordPress content drafts and rolling back verified changes each have a separate limit of 10 operations per organization per hour by default. Configure `RANKBRIDGE_WORDPRESS_WRITES_PER_HOUR` to tune both fixed one-hour windows. Each limit is consumed after the draft/execution, connection, write-mode and staging-host checks, before acquiring a post lock or making WordPress requests. Both use the configured SQLite or Redis backend; a `429` response includes `Retry-After`.
+
 ## Domain verification abuse controls
 
 Creating domain-verification challenges is limited per project to 5 per hour by default, preventing repeated challenge rotation from invalidating an existing challenge. DNS TXT and HTTPS-file verification checks are limited to 10 attempts per challenge per minute by default. Configure `RANKBRIDGE_DOMAIN_VERIFICATION_CREATIONS_PER_HOUR` and `RANKBRIDGE_DOMAIN_VERIFICATION_ATTEMPTS_PER_MINUTE` to tune these fixed-window limits. Both limits use the configured SQLite or Redis backend; verification attempts are keyed by the opaque challenge ID, not by the submitted token.

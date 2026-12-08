@@ -277,6 +277,17 @@ def test_wordpress_ai_draft_requires_configured_provider(tmp_path, monkeypatch):
 
 def test_approved_wordpress_draft_apply_and_rollback_are_explicit_and_verified(tmp_path, monkeypatch):
     client = setup_client(tmp_path, monkeypatch)
+    rate_limit_buckets = []
+    consume_rate_limit = api.consume_rate_limit
+
+    def track_rate_limit(db, *, subject_type, subject_id, bucket, limit, window_seconds):
+        rate_limit_buckets.append(bucket)
+        return consume_rate_limit(
+            db, subject_type=subject_type, subject_id=subject_id, bucket=bucket,
+            limit=limit, window_seconds=window_seconds,
+        )
+
+    monkeypatch.setattr(api, "consume_rate_limit", track_rate_limit)
     organization_id, session, cookies = identity(
         client, "wp-write-and-rollback", write_enabled=True,
     )
@@ -413,6 +424,8 @@ def test_approved_wordpress_draft_apply_and_rollback_are_explicit_and_verified(t
     assert post_state["excerpt"] == "Original excerpt"
     assert post_state["content"] == "Content remains untouched."
     assert client.get("/v1/integrations/wordpress/drafts", cookies=cookies).json()[0]["execution_status"] == "rolled_back"
+    assert "wordpress-content-apply/hour" in rate_limit_buckets
+    assert "wordpress-content-rollback/hour" in rate_limit_buckets
 
 
 def test_wordpress_apply_is_blocked_if_post_changed_after_draft(tmp_path, monkeypatch):
