@@ -5050,6 +5050,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         """Stream persisted progress snapshots as server-sent events."""
         require_scope(principal, "audits:read")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="audit-progress/stream/hour",
+            setting="RANKBRIDGE_AUDIT_PROGRESS_STREAMS_PER_HOUR",
+            default=30,
+            window_seconds=3600,
+        )
         if after_id < 0:
             raise HTTPException(status_code=422, detail="after_id must be non-negative.")
 
