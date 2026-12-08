@@ -247,3 +247,49 @@ def test_gsc_schedule_mutations_are_rate_limited_before_changes(client, monkeypa
                  AND action = 'integration.google_search_console.schedule_created'""",
             (organization_id,),
         ).fetchone()[0] == 0
+
+
+
+def test_gsc_disconnect_is_rate_limited_before_revocation_or_local_changes(client, monkeypatch):
+    configure_google(monkeypatch)
+    monkeypatch.setenv("RANKBRIDGE_GSC_DISCONNECTS_PER_HOUR", "1")
+    organization_id, session, cookies = create_browser_identity(
+        client, subject="gsc-disconnect-rate-limit",
+    )
+    from rankbridge.google_search_console import save_gsc_connection
+    with api._connect(client.app.state.database_path) as db:
+        save_gsc_connection(
+            db, organization_id=organization_id, user_id=session.user_id,
+            refresh_token="preserve-this-refresh-token", encryption_key=ENCRYPTION_KEY,
+        )
+        api.consume_rate_limit(
+            db, subject_type="organization", subject_id=organization_id,
+            bucket="google-search-console/disconnect/hour",
+            limit=1, window_seconds=3600,
+        )
+
+    revoke_calls = []
+    def unexpected_revoke(url, **kwargs):
+        revoke_calls.append(url)
+        raise AssertionError("Google revocation must not run after the quota is exhausted")
+    monkeypatch.setattr(httpx, "post", unexpected_revoke)
+
+    response = client.delete(
+        "/v1/integrations/google-search-console",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
+    assert revoke_calls == []
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            "SELECT 1 FROM gsc_connections WHERE organization_id = ?",
+            (organization_id,),
+        ).fetchone() is not None
+        assert db.execute(
+            """SELECT COUNT(*) FROM tenant_audit_events
+               WHERE organization_id = ?
+                 AND action = 'integration.google_search_console.disconnected'""",
+            (organization_id,),
+        ).fetchone()[0] == 0
