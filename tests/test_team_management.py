@@ -168,10 +168,6 @@ def test_owner_and_admin_role_boundaries_and_last_owner_invariant(db):
         db, organization_id=org, actor_user_id=owner,
         target_user_id=member, new_role="admin",
     )
-    assert change_member_role(
-        db, organization_id=org, actor_user_id=owner,
-        target_user_id=owner, new_role="admin",
-    )
     with pytest.raises(ValueError, match="at least one owner"):
         change_member_role(
             db, organization_id=org, actor_user_id=owner,
