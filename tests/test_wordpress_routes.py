@@ -304,3 +304,45 @@ def test_wordpress_write_connection_requires_staging_host_allowlist(tmp_path, mo
     )
     assert response.status_code == 403
     assert "staging hosts" in response.json()["detail"]
+
+
+def test_wordpress_connect_is_rate_limited_before_external_validation_or_storage(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    monkeypatch.setenv("RANKBRIDGE_WORDPRESS_CONNECTS_PER_HOUR", "1")
+    organization_id, session, cookies = browser_identity(client, "wp-connect-rate-limit")
+    with api._connect(client.app.state.database_path) as db:
+        api.consume_rate_limit(
+            db, subject_type="organization", subject_id=organization_id,
+            bucket="wordpress/connect/hour", limit=1, window_seconds=3600,
+        )
+
+    external_calls = []
+    def unexpected_get(url, **kwargs):
+        external_calls.append(url)
+        raise AssertionError("WordPress must not be contacted after the quota is exhausted")
+    monkeypatch.setattr(httpx, "get", unexpected_get)
+
+    response = client.post(
+        "/v1/integrations/wordpress/connect",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={
+            "site_url": "https://example.com",
+            "username": "reviewer",
+            "application_password": "generatedapplicationpassword",
+        },
+    )
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
+    assert external_calls == []
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            "SELECT 1 FROM wordpress_connections WHERE organization_id = ?",
+            (organization_id,),
+        ).fetchone() is None
+        assert db.execute(
+            """SELECT COUNT(*) FROM tenant_audit_events
+               WHERE organization_id = ?
+                 AND action = 'integration.wordpress.connected'""",
+            (organization_id,),
+        ).fetchone()[0] == 0

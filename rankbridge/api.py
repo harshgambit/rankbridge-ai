@@ -5209,6 +5209,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         require_browser_principal(principal)
         require_scope(principal, "audits:write")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="wordpress/connect/hour",
+            setting="RANKBRIDGE_WORDPRESS_CONNECTS_PER_HOUR",
+            default=5,
+            window_seconds=3600,
+        )
         if payload.allow_writes and not wordpress_staging_write_allowed(payload.site_url):
             raise HTTPException(status_code=403, detail="WordPress write mode is restricted to explicitly allowlisted staging hosts. Set RANKBRIDGE_WORDPRESS_STAGING_HOSTS to the exact staging hostname.")
         try:
