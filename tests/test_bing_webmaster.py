@@ -574,3 +574,24 @@ def test_bing_oauth_connect_is_rate_limited_before_transaction_creation(tmp_path
     blocked = client.get("/integrations/bing-webmaster/connect", cookies=cookies)
     assert blocked.status_code == 429
     assert int(blocked.headers["Retry-After"]) > 0
+
+
+
+def test_bing_oauth_callback_is_rate_limited_before_state_validation(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_BING_OAUTH_CALLBACKS_PER_HOUR", "1")
+    client = configured_client(tmp_path, monkeypatch)
+    organization_id, _, _, cookies = create_browser_user(
+        client, subject="bing-oauth-callback-rate-limit", connected=False,
+    )
+    with api._connect(client.app.state.database_path) as db:
+        api.consume_rate_limit(
+            db, subject_type="organization", subject_id=organization_id,
+            bucket="bing-webmaster/oauth-callback/hour",
+            limit=1, window_seconds=3600,
+        )
+
+    response = client.get(
+        "/integrations/bing-webmaster/callback", cookies=cookies,
+    )
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
