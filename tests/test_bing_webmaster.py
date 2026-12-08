@@ -477,3 +477,39 @@ def test_bing_manual_sync_is_rate_limited_before_provider_requests(tmp_path, mon
     assert second.status_code == 429
     assert int(second.headers["Retry-After"]) > 0
     assert calls == calls_after_first
+
+
+
+def test_bing_disconnect_is_rate_limited_before_connection_or_audit_changes(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_BING_DISCONNECTS_PER_HOUR", "1")
+    client = configured_client(tmp_path, monkeypatch)
+    organization_id, _, session, cookies = create_browser_user(
+        client, subject="bing-disconnect-rate-limit", connected=True,
+    )
+    with api._connect(client.app.state.database_path) as db:
+        api.consume_rate_limit(
+            db, subject_type="organization", subject_id=organization_id,
+            bucket="bing-disconnect/hour", limit=1, window_seconds=3600,
+        )
+
+    blocked = client.delete(
+        "/v1/integrations/bing-webmaster",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) > 0
+
+    with api._connect(client.app.state.database_path) as db:
+        connection_count = db.execute(
+            "SELECT COUNT(*) FROM bing_connections WHERE organization_id = ?",
+            (organization_id,),
+        ).fetchone()[0]
+        audit_count = db.execute(
+            """SELECT COUNT(*) FROM tenant_audit_events
+               WHERE organization_id = ?
+                 AND action = 'integration.bing_webmaster.disconnected'""",
+            (organization_id,),
+        ).fetchone()[0]
+    assert connection_count == 1
+    assert audit_count == 0
