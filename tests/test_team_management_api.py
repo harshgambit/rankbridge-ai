@@ -354,3 +354,30 @@ def test_team_member_removals_are_rate_limited(tmp_path, monkeypatch):
     )
     assert blocked.status_code == 429
     assert int(blocked.headers["Retry-After"]) > 0
+
+def test_team_invitation_accept_attempts_are_rate_limited_per_user(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_TEAM_INVITATION_ACCEPT_ATTEMPTS_PER_HOUR", "1")
+    client = make_client(tmp_path, monkeypatch)
+    org, owner, _, _ = setup_workspace(client)
+    with api._connect(client.app.state.database_path) as db:
+        personal_org, invitee = create_organization(
+            db, name="Personal", identity_provider="test-idp",
+            external_subject="rate-limited-invitee",
+            email="rate-limited-invitee@example.test",
+        )
+    session, cookies = make_session(client, invitee, personal_org)
+    headers = {"X-CSRF-Token": session.csrf_token}
+
+    first = client.post(
+        "/auth/invitations/accept", cookies=cookies, headers=headers,
+        json={"token": "invalid-invitation-token"},
+    )
+    assert first.status_code == 400
+
+    blocked = client.post(
+        "/auth/invitations/accept", cookies=cookies, headers=headers,
+        json={"token": "another-invalid-invitation-token"},
+    )
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) > 0
+
