@@ -2551,8 +2551,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
 
     @app.on_event("startup")
     def require_operator_key_on_startup():
-        if not configured_key or len(configured_key) < 24:
-            raise RuntimeError("Set RANKBRIDGE_API_KEY to a random secret of at least 24 characters.")
+        if operator_key_enabled and (not configured_key or len(configured_key) < 24):
+            raise RuntimeError("Set RANKBRIDGE_API_KEY to a random secret of at least 24 characters, or disable operator-key authentication explicitly.")
         if redis_client is not None:
             try:
                 redis_client.ping()
