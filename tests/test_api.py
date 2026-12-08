@@ -598,3 +598,19 @@ def test_audit_progress_stream_is_rate_limited(tmp_path, monkeypatch):
         blocked = client.get(stream_url, headers=headers())
         assert blocked.status_code == 429
         assert int(blocked.headers["Retry-After"]) > 0
+
+def test_activity_event_reads_are_rate_limited(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_ACTIVITY_EVENT_READS_PER_HOUR", "1")
+    application = api.create_app(
+        api_key=API_KEY,
+        database_path=str(tmp_path / "activity-event-limit.sqlite3"),
+    )
+
+    with TestClient(application) as client:
+        first = client.get("/v1/events", headers=headers())
+        assert first.status_code == 200
+        assert first.json() == []
+
+        blocked = client.get("/v1/events", headers=headers())
+        assert blocked.status_code == 429
+        assert int(blocked.headers["Retry-After"]) > 0
