@@ -535,3 +535,24 @@ def test_bing_disconnect_is_rate_limited_before_connection_or_audit_changes(tmp_
         ).fetchone()[0]
     assert connection_count == 1
     assert audit_count == 0
+
+
+
+def test_bing_status_is_rate_limited_before_connection_query(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_BING_STATUS_READS_PER_HOUR", "1")
+    client = configured_client(tmp_path, monkeypatch)
+    organization_id, _, _, cookies = create_browser_user(
+        client, subject="bing-status-rate-limit", connected=True,
+    )
+    with api._connect(client.app.state.database_path) as db:
+        api.consume_rate_limit(
+            db, subject_type="organization", subject_id=organization_id,
+            bucket="bing-webmaster/status-read/hour", limit=1, window_seconds=3600,
+        )
+
+    blocked = client.get(
+        "/v1/integrations/bing-webmaster/status",
+        cookies=cookies,
+    )
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) > 0
