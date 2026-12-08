@@ -473,3 +473,28 @@ def test_wordpress_draft_decisions_are_rate_limited_before_update_or_audit(tmp_p
             (organization_id,),
         ).fetchone()[0] == 0
 
+def test_wordpress_draft_lists_are_rate_limited_before_reconciliation_or_read(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    monkeypatch.setenv("RANKBRIDGE_WORDPRESS_DRAFT_LISTS_PER_HOUR", "1")
+    organization_id, session, cookies = browser_identity(client, "wp-draft-list-rate-limit")
+
+    with api._connect(client.app.state.database_path) as db:
+        api.consume_rate_limit(
+            db, subject_type="organization", subject_id=organization_id,
+            bucket="wordpress-draft-list/hour", limit=1, window_seconds=3600,
+        )
+
+    response = client.get(
+        "/v1/integrations/wordpress/drafts",
+        params={"limit": 20, "offset": 0},
+        cookies=cookies,
+    )
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            """SELECT COUNT(*) FROM tenant_audit_events
+               WHERE organization_id = ?
+                 AND action LIKE 'integration.wordpress.content_draft.%'""",
+            (organization_id,),
+        ).fetchone()[0] == 0
