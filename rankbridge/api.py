@@ -1838,6 +1838,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         require_browser_principal(principal)
         require_scope(principal, "audits:write")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="wordpress-content-draft/hour",
+            setting="RANKBRIDGE_WORDPRESS_DRAFTS_PER_HOUR",
+            default=10,
+            window_seconds=3600,
+        )
         encryption_key = wordpress_encryption_key()
         from .wordpress import get_wordpress_connection
         with _connect(db_path) as db:
@@ -5296,6 +5306,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         require_browser_principal(principal)
         require_scope(principal, "audits:write")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="wordpress-content-draft/hour",
+            setting="RANKBRIDGE_WORDPRESS_DRAFTS_PER_HOUR",
+            default=10,
+            window_seconds=3600,
+        )
         encryption_key = wordpress_encryption_key()
         from .wordpress import get_wordpress_connection
         with _connect(db_path) as db:
