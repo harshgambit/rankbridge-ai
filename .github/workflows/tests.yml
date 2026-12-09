@@ -6,7 +6,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -20,7 +20,7 @@ jobs:
   mcp-import:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -30,7 +30,7 @@ jobs:
   container-build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: cp .env.example .env
       - run: sed -i 's/^RANKBRIDGE_API_EGRESS_ALLOWED_HOSTS=$/RANKBRIDGE_API_EGRESS_ALLOWED_HOSTS=api.github.com/' .env
       - run: docker compose config --quiet
@@ -116,6 +116,6 @@ jobs:
   dashboard-js-check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Validate dashboard JavaScript syntax
         run: node --check rankbridge/static/dashboard.js
