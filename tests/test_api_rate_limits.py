@@ -88,3 +88,24 @@ def test_audit_submissions_have_a_separate_hourly_limit(tmp_path, monkeypatch):
         second = client.post(audit_url, headers=headers, json={"max_pages": 1})
         assert second.status_code == 429
         assert second.headers["Retry-After"]
+
+
+def test_project_creation_attempts_have_a_separate_hourly_limit(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_OPERATOR_API_RATE_LIMIT_PER_MINUTE", "100")
+    monkeypatch.setenv("RANKBRIDGE_PROJECT_CREATES_PER_HOUR", "1")
+    app, _ = _application(tmp_path, monkeypatch)
+
+    with TestClient(app) as client:
+        headers = {"Authorization": f"Bearer {OPERATOR_KEY}"}
+        payload = {"name": "Quota test", "base_url": "https://example.com"}
+
+        first = client.post("/v1/projects", headers=headers, json=payload)
+        assert first.status_code == 201
+
+        second = client.post(
+            "/v1/projects",
+            headers=headers,
+            json={"name": "Second project", "base_url": "https://second.example.com"},
+        )
+        assert second.status_code == 429
+        assert int(second.headers["Retry-After"]) > 0
