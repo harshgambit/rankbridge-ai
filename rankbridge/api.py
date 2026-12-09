@@ -1532,6 +1532,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         principal: RequestPrincipal = Depends(authenticate),
     ):
         require_scope(principal, "audits:write")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="audits/fix-decisions/hour",
+            setting="RANKBRIDGE_AUDIT_FIX_DECISIONS_PER_HOUR",
+            default=30,
+            window_seconds=3600,
+        )
         plan = _audit_fix_plan(audit_id, principal)
         proposal_ids = {_fix_proposal_id(audit_id, proposal) for proposal in plan.proposals}
         if payload.proposal_id not in proposal_ids:
@@ -5250,6 +5260,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         principal: RequestPrincipal = Depends(authenticate),
     ):
         require_scope(principal, "audits:write")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="audits/fix-decisions/hour",
+            setting="RANKBRIDGE_AUDIT_FIX_DECISIONS_PER_HOUR",
+            default=30,
+            window_seconds=3600,
+        )
         plan = _audit_fix_plan(audit_id, principal)
         proposal_ids = {_fix_proposal_id(audit_id, proposal) for proposal in plan.proposals}
         if payload.proposal_id not in proposal_ids:
