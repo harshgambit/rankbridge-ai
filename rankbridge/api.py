@@ -593,6 +593,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         """Import an exported Search Console CSV into the caller's workspace."""
         require_scope(principal, "audits:write")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="visibility/import/hour",
+            setting="RANKBRIDGE_VISIBILITY_IMPORTS_PER_HOUR",
+            default=20,
+            window_seconds=3600,
+        )
         try:
             report = build_visibility_report(payload.csv_text)
         except ValueError as exc:
@@ -3347,6 +3357,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         """Import an exported Search Console CSV into the caller's workspace."""
         require_scope(principal, "audits:write")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="visibility/import/hour",
+            setting="RANKBRIDGE_VISIBILITY_IMPORTS_PER_HOUR",
+            default=20,
+            window_seconds=3600,
+        )
         try:
             report = build_visibility_report(payload.csv_text)
         except ValueError as exc:
