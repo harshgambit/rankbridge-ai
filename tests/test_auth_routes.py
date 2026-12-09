@@ -116,6 +116,28 @@ def create_session(client):
     return session, token
 
 
+def test_me_missing_session_is_rate_limited_by_client_ip(client, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_AUTH_FAILURES_PER_MINUTE", "1")
+
+    first = client.get("/auth/me")
+    assert first.status_code == 401
+
+    limited = client.get("/auth/me")
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) > 0
+
+
+def test_logout_missing_session_is_rate_limited_by_client_ip(client, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_AUTH_FAILURES_PER_MINUTE", "1")
+
+    first = client.post("/auth/logout")
+    assert first.status_code == 401
+
+    limited = client.post("/auth/logout")
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) > 0
+
+
 def test_me_requires_valid_browser_session_and_returns_csrf(client):
     session, token = create_session(client)
     cookies = {"rb_session": token, "rb_csrf": session.csrf_token}
