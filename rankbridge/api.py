@@ -4937,6 +4937,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         principal: RequestPrincipal = Depends(authenticate),
     ):
         require_scope(principal, "audits:write")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="audits/cancel/hour",
+            setting="RANKBRIDGE_AUDIT_CANCELLATIONS_PER_HOUR",
+            default=20,
+            window_seconds=3600,
+        )
         sql = (
             "SELECT a.id, a.status, a.error, p.organization_id, q.status AS queue_status "
             "FROM audits a JOIN projects p ON p.id = a.project_id "
