@@ -12,7 +12,7 @@ dependencies = ["httpx>=0.27,<1", "beautifulsoup4>=4.12,<5", "pydantic>=2.7,<3",
 [project.optional-dependencies]
 dev = ["pytest>=9,<10", "httpx>=0.27,<1", "PyJWT[crypto]>=2.9,<3", "cryptography>=50,<51", "fakeredis[lua]>=2.23,<3"]
 auth = ["PyJWT[crypto]>=2.9,<3", "cryptography>=42,<47"]
-mcp = ["mcp>=1.0,<2"]
+mcp = ["mcp>=1.0,<3"]
 cloud = ["redis>=5,<7"]
 [project.scripts]
 rankbridge = "rankbridge.cli:app"
