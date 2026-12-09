@@ -2835,6 +2835,10 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             cookie.load(cookie_header or "")
             token = cookie["rb_session"].value
         except Exception:
+            _apply_oidc_rate_limit(
+                request, bucket="api/auth-failure/minute",
+                setting="RANKBRIDGE_AUTH_FAILURES_PER_MINUTE", default=30,
+            )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or missing API credentials.",
@@ -2843,6 +2847,10 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         with _connect(db_path) as db:
             session = authenticate_browser_session(db, token=token)
             if session is None:
+                _apply_oidc_rate_limit(
+                    request, bucket="api/auth-failure/minute",
+                    setting="RANKBRIDGE_AUTH_FAILURES_PER_MINUTE", default=30,
+                )
                 raise HTTPException(status_code=401, detail="Browser session is invalid or expired.")
             if request.method not in {"GET", "HEAD", "OPTIONS"}:
                 try:
