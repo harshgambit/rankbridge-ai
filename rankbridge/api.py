@@ -6579,6 +6579,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
 
     @app.get("/auth/me")
     def auth_me(
+        request: Request,
         rb_session: str | None = Header(default=None, alias="Cookie"),
     ):
         from http.cookies import SimpleCookie
@@ -6589,12 +6590,20 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             token = cookie["rb_session"].value
             csrf = cookie["rb_csrf"].value
         except Exception:
+            _apply_oidc_rate_limit(
+                request, bucket="api/auth-failure/minute",
+                setting="RANKBRIDGE_AUTH_FAILURES_PER_MINUTE", default=30,
+            )
             raise HTTPException(status_code=401, detail="Browser session is missing.")
         with _connect(db_path) as db:
             session = authenticate_browser_session(db, token=token)
             if session is None or not verify_session_csrf(
                 db, session_id=session.session_id, csrf_token=csrf,
             ):
+                _apply_oidc_rate_limit(
+                    request, bucket="api/auth-failure/minute",
+                    setting="RANKBRIDGE_AUTH_FAILURES_PER_MINUTE", default=30,
+                )
                 raise HTTPException(status_code=401, detail="Browser session is invalid or expired.")
             user = db.execute(
                 "SELECT email FROM users WHERE id = ?", (session.user_id,)
@@ -6609,6 +6618,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
 
     @app.post("/auth/logout")
     def auth_logout(
+        request: Request,
         cookie_header: str | None = Header(default=None, alias="Cookie"),
         csrf_header: str | None = Header(default=None, alias="X-CSRF-Token"),
     ):
@@ -6620,14 +6630,26 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             token = cookie["rb_session"].value
             csrf_cookie = cookie["rb_csrf"].value
         except Exception:
+            _apply_oidc_rate_limit(
+                request, bucket="api/auth-failure/minute",
+                setting="RANKBRIDGE_AUTH_FAILURES_PER_MINUTE", default=30,
+            )
             raise HTTPException(status_code=401, detail="Browser session is missing.")
         if not csrf_header or not hmac.compare_digest(csrf_cookie, csrf_header):
+            _apply_oidc_rate_limit(
+                request, bucket="api/auth-failure/minute",
+                setting="RANKBRIDGE_AUTH_FAILURES_PER_MINUTE", default=30,
+            )
             raise HTTPException(status_code=403, detail="CSRF token is invalid.")
         with _connect(db_path) as db:
             session = authenticate_browser_session(db, token=token)
             if session is None or not verify_session_csrf(
                 db, session_id=session.session_id, csrf_token=csrf_cookie,
             ):
+                _apply_oidc_rate_limit(
+                    request, bucket="api/auth-failure/minute",
+                    setting="RANKBRIDGE_AUTH_FAILURES_PER_MINUTE", default=30,
+                )
                 raise HTTPException(status_code=401, detail="Browser session is invalid or expired.")
             revoke_browser_session(db, session_id=session.session_id)
         response = JSONResponse({"logged_out": True})
