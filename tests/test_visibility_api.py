@@ -123,3 +123,28 @@ def test_visibility_import_requires_authentication(client):
     assert client.post(
         "/v1/visibility/import", json={"csv_text": CSV}
     ).status_code == 401
+
+
+def test_visibility_import_attempts_are_rate_limited_per_operator(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_OPERATOR_API_RATE_LIMIT_PER_MINUTE", "100")
+    monkeypatch.setenv("RANKBRIDGE_VISIBILITY_IMPORTS_PER_HOUR", "1")
+    application = api.create_app(
+        api_key=OPERATOR_KEY,
+        database_path=str(tmp_path / "visibility-quota.sqlite3"),
+    )
+    with TestClient(application) as limited_client:
+        headers = {"Authorization": f"Bearer {OPERATOR_KEY}"}
+        first = limited_client.post(
+            "/v1/visibility/import",
+            headers=headers,
+            json={"csv_text": CSV, "source_name": "first.csv"},
+        )
+        assert first.status_code == 201
+
+        second = limited_client.post(
+            "/v1/visibility/import",
+            headers=headers,
+            json={"csv_text": CSV, "source_name": "second.csv"},
+        )
+        assert second.status_code == 429
+        assert int(second.headers["Retry-After"]) > 0
