@@ -21,6 +21,27 @@ def client(tmp_path, monkeypatch):
     return TestClient(application)
 
 
+
+def test_invalid_bearer_credentials_are_rate_limited_by_client_ip(client, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_AUTH_FAILURES_PER_MINUTE", "1")
+
+    first = client.get("/v1/projects", headers={"Authorization": "Bearer invalid-api-key"})
+    assert first.status_code == 401
+
+    limited = client.get("/v1/projects", headers={"Authorization": "Bearer another-invalid-key"})
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) > 0
+
+
+def test_valid_bearer_credentials_are_not_charged_to_auth_failure_limit(client, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_AUTH_FAILURES_PER_MINUTE", "1")
+
+    response = client.get("/v1/projects", headers={"Authorization": f"Bearer {API_KEY}"})
+    assert response.status_code == 200
+
+    failed = client.get("/v1/projects", headers={"Authorization": "Bearer invalid-api-key"})
+    assert failed.status_code == 401
+
 def test_login_is_disabled_until_oidc_is_configured(client, monkeypatch):
     for key in (
         "RANKBRIDGE_OIDC_ISSUER", "RANKBRIDGE_OIDC_AUDIENCE",
