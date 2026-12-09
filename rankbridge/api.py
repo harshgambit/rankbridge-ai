@@ -6540,7 +6540,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     name="Personal workspace",
                     identity_provider=identity.issuer,
                     external_subject=identity.subject,
-                    email=identity.email,
+                    email=identity.email if identity.email_verified else None,
                 )
             else:
                 user_id = user["id"]
