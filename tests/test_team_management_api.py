@@ -381,3 +381,27 @@ def test_team_invitation_accept_attempts_are_rate_limited_per_user(tmp_path, mon
     assert blocked.status_code == 429
     assert int(blocked.headers["Retry-After"]) > 0
 
+def test_team_invitation_cancellations_are_rate_limited_per_organization(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_TEAM_INVITATION_CANCELLATIONS_PER_HOUR", "1")
+    client = make_client(tmp_path, monkeypatch)
+    org, owner, _, _ = setup_workspace(client)
+    session, cookies = make_session(client, owner, org)
+    headers = {"X-CSRF-Token": session.csrf_token}
+    created = client.post(
+        "/v1/team/invitations", cookies=cookies, headers=headers,
+        json={"email": "cancel-limit@example.test"},
+    )
+    assert created.status_code == 201
+    invitation_id = created.json()["invitation_id"]
+
+    first = client.delete(
+        f"/v1/team/invitations/{invitation_id}", cookies=cookies, headers=headers,
+    )
+    assert first.status_code == 200
+
+    blocked = client.delete(
+        f"/v1/team/invitations/{invitation_id}", cookies=cookies, headers=headers,
+    )
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) > 0
+
