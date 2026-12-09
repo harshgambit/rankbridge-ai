@@ -172,3 +172,28 @@ def test_fix_plan_requires_completed_audit(tmp_path):
         headers={"Authorization": f"Bearer {API_KEY}"},
     )
     assert response.status_code == 409
+
+
+
+def test_fix_decision_updates_are_rate_limited_per_organization(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_AUDIT_FIX_DECISIONS_PER_HOUR", "1")
+    client = create_client(tmp_path)
+    create_audit(client)
+    headers = {"Authorization": f"Bearer {API_KEY}"}
+    plan = client.get("/v1/audits/fix-audit/fix-plan", headers=headers).json()
+    proposal_id = plan["proposals"][0]["proposal_id"]
+
+    first = client.post(
+        "/v1/audits/fix-audit/fix-decisions",
+        headers=headers,
+        json={"proposal_id": proposal_id, "decision": "approved"},
+    )
+    assert first.status_code == 200
+
+    limited = client.post(
+        "/v1/audits/fix-audit/fix-decisions",
+        headers=headers,
+        json={"proposal_id": proposal_id, "decision": "rejected"},
+    )
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) > 0
