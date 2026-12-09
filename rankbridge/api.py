@@ -375,6 +375,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     @app.post("/v1/projects", response_model=ProjectRead, status_code=201, dependencies=auth)
     def create_project(payload: ProjectCreate, principal: RequestPrincipal = Depends(authenticate)):
         require_scope(principal, "projects:write")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="projects/create/hour",
+            setting="RANKBRIDGE_PROJECT_CREATES_PER_HOUR",
+            default=20,
+            window_seconds=3600,
+        )
         try:
             safe_url = validate_public_url(payload.base_url)
         except ValueError as exc:
@@ -2866,6 +2876,16 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     @app.post("/v1/projects", response_model=ProjectRead, status_code=201, dependencies=auth)
     def create_project(payload: ProjectCreate, principal: RequestPrincipal = Depends(authenticate)):
         require_scope(principal, "projects:write")
+        _apply_scoped_rate_limit(
+            subject_type="operator" if principal.operator else "organization",
+            subject_id="operator" if principal.operator else (
+                principal.organization_id or principal.actor_user_id or "unknown"
+            ),
+            bucket="projects/create/hour",
+            setting="RANKBRIDGE_PROJECT_CREATES_PER_HOUR",
+            default=20,
+            window_seconds=3600,
+        )
         try:
             safe_url = validate_public_url(payload.base_url)
         except ValueError as exc:
