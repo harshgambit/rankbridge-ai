@@ -168,3 +168,18 @@ def test_cancelled_running_job_is_not_recovered_after_worker_lease_expires(tmp_p
     assert audit["status"] == "failed"
     assert queue["status"] == "failed"
     assert queue["cancel_requested"] == 1
+
+def test_audit_cancellation_attempts_are_rate_limited_per_organization(tmp_path, monkeypatch):
+    monkeypatch.setenv("RANKBRIDGE_AUDIT_CANCELLATIONS_PER_HOUR", "1")
+    application = api.create_app(
+        api_key=OPERATOR_KEY,
+        database_path=str(tmp_path / "cancel-rate-limit.sqlite3"),
+    )
+    client = TestClient(application)
+    _, headers = create_tenant_audit(client, "cancel-rate-limit", "limited-audit")
+
+    first = client.post("/v1/audits/limited-audit/cancel", headers=headers)
+    assert first.status_code == 202
+    second = client.post("/v1/audits/limited-audit/cancel", headers=headers)
+    assert second.status_code == 429
+    assert int(second.headers["Retry-After"]) > 0
