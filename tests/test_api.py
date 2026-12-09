@@ -27,6 +27,18 @@ def test_health_is_public_and_auth_is_required(client):
     assert client.get("/v1/projects").status_code == 401
 
 
+def test_browser_security_headers_cover_dashboard_api_and_errors(client):
+    for path in ("/health", "/dashboard", "/v1/projects"):
+        response = client.get(path)
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["x-frame-options"] == "DENY"
+        assert response.headers["referrer-policy"] == "no-referrer"
+        assert response.headers["permissions-policy"] == (
+            "camera=(), microphone=(), geolocation=()"
+        )
+        assert response.headers["x-permitted-cross-domain-policies"] == "none"
+
+
 def test_create_and_list_projects(client):
     response = client.post(
         "/v1/projects",
