@@ -173,7 +173,13 @@ def test_callback_rejects_missing_or_mismatched_state(client):
     assert response.status_code == 400
 
 
-def test_oidc_login_callback_creates_session_and_personal_workspace(client, monkeypatch):
+@pytest.mark.parametrize(
+    ("email_verified", "expected_email"),
+    [(True, "new-user@example.test"), (False, None)],
+)
+def test_oidc_login_callback_creates_session_and_personal_workspace(
+    client, monkeypatch, email_verified, expected_email,
+):
     from types import SimpleNamespace
     from rankbridge.oidc import OIDCIdentity
     import httpx
@@ -207,7 +213,7 @@ def test_oidc_login_callback_creates_session_and_personal_workspace(client, monk
         oidc, "verify_id_token",
         lambda token, config, expected_nonce: OIDCIdentity(
             issuer=config.issuer, subject="new-user-subject",
-            email="new-user@example.test", email_verified=True, name="New User",
+            email="new-user@example.test", email_verified=email_verified, name="New User",
         ),
     )
 
@@ -230,7 +236,7 @@ def test_oidc_login_callback_creates_session_and_personal_workspace(client, monk
 
     me = client.get("/auth/me", cookies=callback.cookies)
     assert me.status_code == 200
-    assert me.json()["email"] == "new-user@example.test"
+    assert me.json()["email"] == expected_email
     assert me.json()["role"] == "owner"
 
     replay = client.get(
