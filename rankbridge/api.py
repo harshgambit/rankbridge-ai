@@ -2657,6 +2657,21 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         version="0.2.0",
         description="Self-hosted SEO audits with organization-scoped API-key access.",
     )
+
+    @app.middleware("http")
+    async def add_browser_security_headers(request: Request, call_next):
+        """Apply safe baseline headers to API, dashboard, and error responses."""
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault(
+            "Permissions-Policy",
+            "camera=(), microphone=(), geolocation=()",
+        )
+        response.headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
+        return response
+
     app.state.database_path = db_path
     static_dir = Path(__file__).parent / "static"
     app.mount("/dashboard/assets", StaticFiles(directory=static_dir), name="dashboard-assets")
