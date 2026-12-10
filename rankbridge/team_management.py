@@ -225,19 +225,35 @@ def change_member_role(
         return False
     if target["role"] == "owner" and actor_role != "owner":
         raise PermissionError("Only an owner can change another owner's role.")
-    if target["role"] == "owner" and new_role != "owner":
-        owners = db.execute(
-            "SELECT COUNT(*) AS count FROM memberships WHERE organization_id = ? AND role = 'owner'",
-            (organization_id,),
-        ).fetchone()["count"]
-        if owners <= 1:
-            raise ValueError("An organization must retain at least one owner.")
+    # Recheck the actor's authority and last-owner invariant in the UPDATE
+    # itself. SQLite serializes writers, so concurrent demotions cannot both
+    # observe the same pre-update owner count and remove the final owner.
     with db:
         cursor = db.execute(
-            "UPDATE memberships SET role = ? WHERE organization_id = ? AND user_id = ?",
-            (new_role, organization_id, target_user_id),
+            """UPDATE memberships
+               SET role = ?
+               WHERE organization_id = ? AND user_id = ?
+                 AND EXISTS (
+                     SELECT 1 FROM memberships AS actor
+                     WHERE actor.organization_id = ?
+                       AND actor.user_id = ? AND actor.role = ?
+                 )
+                 AND (? = 'owner' OR memberships.role NOT IN ('owner', 'admin'))
+                 AND (
+                     memberships.role <> 'owner'
+                     OR ? = 'owner'
+                     OR (SELECT COUNT(*) FROM memberships AS owners
+                         WHERE owners.organization_id = memberships.organization_id
+                           AND owners.role = 'owner') > 1
+                 )""",
+            (new_role, organization_id, target_user_id,
+             organization_id, actor_user_id, actor_role, actor_role, new_role),
         )
-    return cursor.rowcount == 1
+    if cursor.rowcount != 1:
+        raise ValueError(
+            "Membership changed or the organization must retain at least one owner."
+        )
+    return True
 
 
 def remove_member(
@@ -258,19 +274,31 @@ def remove_member(
         return False
     if target["role"] in {"owner", "admin"} and actor_role != "owner":
         raise PermissionError("Only an owner can remove an owner or admin.")
-    if target["role"] == "owner":
-        owners = db.execute(
-            "SELECT COUNT(*) AS count FROM memberships WHERE organization_id = ? AND role = 'owner'",
-            (organization_id,),
-        ).fetchone()["count"]
-        if owners <= 1:
-            raise ValueError("An organization must retain at least one owner.")
+    # Apply actor authorization and the last-owner rule atomically with DELETE.
     with db:
         cursor = db.execute(
-            "DELETE FROM memberships WHERE organization_id = ? AND user_id = ?",
-            (organization_id, target_user_id),
+            """DELETE FROM memberships
+               WHERE organization_id = ? AND user_id = ?
+                 AND EXISTS (
+                     SELECT 1 FROM memberships AS actor
+                     WHERE actor.organization_id = ?
+                       AND actor.user_id = ? AND actor.role = ?
+                 )
+                 AND (? = 'owner' OR memberships.role NOT IN ('owner', 'admin'))
+                 AND (
+                     memberships.role <> 'owner'
+                     OR (SELECT COUNT(*) FROM memberships AS owners
+                         WHERE owners.organization_id = memberships.organization_id
+                           AND owners.role = 'owner') > 1
+                 )""",
+            (organization_id, target_user_id,
+             organization_id, actor_user_id, actor_role, actor_role),
         )
-    return cursor.rowcount == 1
+    if cursor.rowcount != 1:
+        raise ValueError(
+            "Membership changed or the organization must retain at least one owner."
+        )
+    return True
 
 
 
