@@ -77,7 +77,7 @@ services:
     networks:
       crawler-private:
         ipv4_address: 172.31.250.4
-      - api-ingress
+      api-ingress: {}
     depends_on:
       rankbridge:
         condition: service_healthy
