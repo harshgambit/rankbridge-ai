@@ -117,16 +117,61 @@ def create_invitation(
     invitation_id = str(uuid.uuid4())
     token = secrets.token_urlsafe(32)
     now = _now()
+    # Keep authorization, duplicate checks, and insertion in one conditional
+    # write. SQLite serializes writers, so a competing invite cannot pass the
+    # pending-invitation predicate after the first insert commits.
     with db:
-        db.execute(
+        cursor = db.execute(
             """INSERT INTO organization_invitations
                (id, organization_id, email, role, token_hash, invited_by_user_id,
                 created_at, expires_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+               SELECT ?, ?, ?, ?, ?, ?, ?, ?
+               WHERE EXISTS (
+                   SELECT 1 FROM memberships AS actor
+                   WHERE actor.organization_id = ?
+                     AND actor.user_id = ?
+                     AND actor.role IN ('owner', 'admin')
+                     AND (actor.role = 'owner' OR ? NOT IN ('owner', 'admin'))
+               )
+               AND NOT EXISTS (
+                   SELECT 1 FROM organization_invitations AS pending
+                   WHERE pending.organization_id = ?
+                     AND pending.email = ?
+                     AND pending.accepted_at IS NULL
+                     AND pending.revoked_at IS NULL
+                     AND pending.expires_at > ?
+               )
+               AND NOT EXISTS (
+                   SELECT 1 FROM users AS existing
+                   JOIN memberships AS member
+                     ON member.user_id = existing.id
+                   WHERE member.organization_id = ?
+                     AND lower(existing.email) = ?
+               )""",
             (invitation_id, organization_id, normalized_email, role,
              _token_hash(token), actor_user_id, _stamp(now),
-             _stamp(now + timedelta(days=ttl_days))),
+             _stamp(now + timedelta(days=ttl_days)),
+             organization_id, actor_user_id, role,
+             organization_id, normalized_email, _stamp(now),
+             organization_id, normalized_email),
         )
+    if cursor.rowcount != 1:
+        current_actor = db.execute(
+            "SELECT role FROM memberships WHERE organization_id = ? AND user_id = ?",
+            (organization_id, actor_user_id),
+        ).fetchone()
+        if current_actor is None or current_actor["role"] not in {"owner", "admin"}:
+            raise PermissionError("Only organization owners and admins can manage the team.")
+        if current_actor["role"] == "admin" and role in {"owner", "admin"}:
+            raise PermissionError("Only an owner can grant owner or admin privileges.")
+        existing_member = db.execute(
+            """SELECT 1 FROM users u JOIN memberships m ON m.user_id = u.id
+               WHERE m.organization_id = ? AND lower(u.email) = ?""",
+            (organization_id, normalized_email),
+        ).fetchone()
+        if existing_member:
+            raise ValueError("This user is already a member of the organization.")
+        raise ValueError("A pending invitation already exists or invitation state changed.")
     return invitation_id, token
 
 
