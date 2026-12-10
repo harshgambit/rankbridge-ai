@@ -25,4 +25,5 @@ def test_compose_trusts_forwarded_headers_only_from_fixed_api_gateway():
 
     assert "FORWARDED_ALLOW_IPS: 172.31.250.4" in compose
     assert "ipv4_address: 172.31.250.4" in compose
+    assert "ip_range: 172.31.250.128/25" in compose
     assert "FORWARDED_ALLOW_IPS: '*'" not in compose
