@@ -7,6 +7,8 @@ services:
       - .env
     environment:
       RANKBRIDGE_HOST: 0.0.0.0
+      # Trust forwarded client metadata only from the fixed API gateway.
+      FORWARDED_ALLOW_IPS: 172.31.250.4
       RANKBRIDGE_PORT: 8000
       RANKBRIDGE_DATABASE_PATH: /data/rankbridge.sqlite3
       RANKBRIDGE_COOKIE_SECURE: "true"
@@ -73,8 +75,9 @@ services:
     ports:
       - "127.0.0.1:8000:8080"
     networks:
-      - crawler-private
-      - api-ingress
+      crawler-private:
+        ipv4_address: 172.31.250.4
+      api-ingress: {}
     depends_on:
       rankbridge:
         condition: service_healthy
@@ -143,6 +146,8 @@ networks:
     ipam:
       config:
         - subnet: 172.31.250.0/24
+          # Keep dynamic container addresses away from the gateway and service IPs.
+          ip_range: 172.31.250.128/25
   # The ingress gateway needs host port publishing, but no outbound NAT.
   api-ingress:
     driver: bridge
