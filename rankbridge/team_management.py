@@ -229,9 +229,22 @@ def revoke_invitation(
         cursor = db.execute(
             """UPDATE organization_invitations SET revoked_at = ?
                WHERE id = ? AND organization_id = ? AND accepted_at IS NULL
-                 AND revoked_at IS NULL""",
-            (_stamp(_now()), invitation_id, organization_id),
+                 AND revoked_at IS NULL
+                 AND EXISTS (
+                     SELECT 1 FROM memberships AS actor
+                     WHERE actor.organization_id = ?
+                       AND actor.user_id = ? AND actor.role IN ('owner', 'admin')
+                 )""",
+            (_stamp(_now()), invitation_id, organization_id,
+             organization_id, actor_user_id),
         )
+    if cursor.rowcount != 1:
+        current_actor = db.execute(
+            "SELECT role FROM memberships WHERE organization_id = ? AND user_id = ?",
+            (organization_id, actor_user_id),
+        ).fetchone()
+        if current_actor is None or current_actor["role"] not in {"owner", "admin"}:
+            raise PermissionError("Only organization owners and admins can revoke invitations.")
     return cursor.rowcount == 1
 
 
@@ -377,10 +390,25 @@ def rotate_invitation_token(
         updated = db.execute(
             """UPDATE organization_invitations SET token_hash = ?
                WHERE id = ? AND organization_id = ? AND token_hash = ?
-                 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?""",
+                 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+                 AND EXISTS (
+                     SELECT 1 FROM memberships AS actor
+                     WHERE actor.organization_id = ?
+                       AND actor.user_id = ?
+                       AND actor.role IN ('owner', 'admin')
+                       AND (actor.role = 'owner' OR organization_invitations.role NOT IN ('owner', 'admin'))
+                 )""",
             (_token_hash(token), invitation_id, organization_id,
-             invitation["token_hash"], now),
+             invitation["token_hash"], now, organization_id, actor_user_id),
         )
         if updated.rowcount != 1:
+            current_actor = db.execute(
+                "SELECT role FROM memberships WHERE organization_id = ? AND user_id = ?",
+                (organization_id, actor_user_id),
+            ).fetchone()
+            if current_actor is None or current_actor["role"] not in {"owner", "admin"}:
+                raise PermissionError("Only organization owners and admins can resend invitations.")
+            if current_actor["role"] == "admin" and invitation["role"] in {"owner", "admin"}:
+                raise PermissionError("Only an owner can resend an owner or admin invitation.")
             raise ValueError("Invitation is invalid, expired, revoked, or already used.")
     return token, invitation["email"], invitation["role"], invitation["expires_at"]
