@@ -144,18 +144,31 @@ def consume_login_transaction(
     if not isinstance(state, str) or not state or len(state) > 512:
         return None
     now = _stamp(_now())
-    with db:
+    # Acquire the write reservation before reading. Otherwise two callbacks can
+    # both read the same state in autocommit mode before either deletes it.
+    db.execute("BEGIN IMMEDIATE")
+    try:
         row = db.execute(
             """SELECT nonce, code_verifier FROM oidc_login_transactions
                WHERE state_hash = ? AND expires_at > ?""",
             (_digest(state), now),
         ).fetchone()
         if row is None:
+            db.commit()
             return None
-        db.execute(
-            "DELETE FROM oidc_login_transactions WHERE state_hash = ?",
-            (_digest(state),),
+        deleted = db.execute(
+            """DELETE FROM oidc_login_transactions
+               WHERE state_hash = ? AND expires_at > ?""",
+            (_digest(state), now),
         )
+        if deleted.rowcount != 1:
+            db.rollback()
+            return None
+        db.commit()
+    except Exception:
+        if db.in_transaction:
+            db.rollback()
+        raise
     return ConsumedLoginTransaction(nonce=row["nonce"], code_verifier=row["code_verifier"])
 
 
