@@ -223,10 +223,14 @@ def authenticate_tenant_api_key(
     if not scopes or scopes - ALLOWED_SCOPES:
         return None
     with db:
-        db.execute(
+        updated = db.execute(
             "UPDATE tenant_api_keys SET last_used_at = ? WHERE id = ? AND revoked_at IS NULL",
             (_now(), row["id"]),
         )
+    # Revocation may race the initial lookup and secret comparison. Only
+    # authenticate if the final conditional write still sees an active key.
+    if updated.rowcount != 1:
+        return None
     return AuthenticatedTenantKey(
         organization_id=row["organization_id"], key_id=row["id"], scopes=scopes
     )
