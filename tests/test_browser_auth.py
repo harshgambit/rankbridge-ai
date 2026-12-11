@@ -1,4 +1,6 @@
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -148,3 +150,32 @@ def test_login_transaction_rejects_unsafe_endpoint_authorities(
             client_id="rankbridge",
             redirect_uri=redirect_uri,
         )
+
+
+def test_login_transaction_state_is_consumed_once_under_concurrency(db):
+    transaction = create_login_transaction(
+        db,
+        authorization_endpoint="https://issuer.example.test/authorize",
+        client_id="rankbridge",
+        redirect_uri="https://app.example.test/auth/callback",
+    )
+    database_path = db.execute("PRAGMA database_list").fetchone()[2]
+    barrier = Barrier(2)
+
+    def consume():
+        connection = sqlite3.connect(database_path, timeout=5)
+        connection.row_factory = sqlite3.Row
+        try:
+            barrier.wait(timeout=5)
+            return consume_login_transaction(connection, state=transaction.state)
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(lambda _: consume(), range(2)))
+
+    assert sum(result is not None for result in results) == 1
+    consumed = next(result for result in results if result is not None)
+    assert consumed.nonce == transaction.nonce
+    assert consumed.code_verifier == transaction.code_verifier
+
