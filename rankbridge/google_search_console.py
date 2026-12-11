@@ -136,17 +136,37 @@ def consume_gsc_transaction(
 ) -> GSCState | None:
     if not isinstance(state, str) or not state or len(state) > 512:
         return None
-    with db:
+    now = _stamp(_now())
+    state_hash = _digest(state)
+    # Lock before reading so concurrent callbacks cannot both consume one state.
+    db.execute("BEGIN IMMEDIATE")
+    try:
         row = db.execute(
             """SELECT organization_id, user_id, code_verifier
                FROM gsc_oauth_states WHERE state_hash = ? AND expires_at > ?""",
-            (_digest(state), _stamp(_now())),
+            (state_hash, now),
         ).fetchone()
-        if row is None:
+        if (
+            row is None
+            or row["organization_id"] != organization_id
+            or row["user_id"] != user_id
+        ):
+            db.commit()
             return None
-        if row["organization_id"] != organization_id or row["user_id"] != user_id:
+        deleted = db.execute(
+            """DELETE FROM gsc_oauth_states
+               WHERE state_hash = ? AND organization_id = ? AND user_id = ?
+                 AND expires_at > ?""",
+            (state_hash, organization_id, user_id, now),
+        )
+        if deleted.rowcount != 1:
+            db.rollback()
             return None
-        db.execute("DELETE FROM gsc_oauth_states WHERE state_hash = ?", (_digest(state),))
+        db.commit()
+    except Exception:
+        if db.in_transaction:
+            db.rollback()
+        raise
     return GSCState(row["organization_id"], row["user_id"], row["code_verifier"])
 
 
