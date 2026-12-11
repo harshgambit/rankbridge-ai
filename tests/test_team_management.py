@@ -12,6 +12,7 @@ from rankbridge.team_management import (
     list_team_members,
     remove_member,
     revoke_invitation,
+    rotate_invitation_token,
 )
 from rankbridge.tenancy import create_organization, initialize_tenant_schema
 
@@ -156,6 +157,49 @@ def test_invitation_insert_rechecks_actor_role_atomically(db, monkeypatch):
     assert db.execute(
         "SELECT 1 FROM organization_invitations WHERE email = 'race@example.com'"
     ).fetchone() is None
+
+
+def test_invitation_revocation_rechecks_actor_role_atomically(db, monkeypatch):
+    org, owner, admin, _, _ = setup_org(db)
+    invitation_id, _ = create_invitation(
+        db, organization_id=org, actor_user_id=owner, email="revoke-race@example.com"
+    )
+    monkeypatch.setattr(team_management, "_actor_role", lambda *args, **kwargs: "owner")
+    db.execute(
+        "UPDATE memberships SET role = 'member' WHERE organization_id = ? AND user_id = ?",
+        (org, admin),
+    )
+    with pytest.raises(PermissionError, match="Only organization owners"):
+        revoke_invitation(
+            db, organization_id=org, actor_user_id=admin, invitation_id=invitation_id
+        )
+    assert db.execute(
+        "SELECT revoked_at FROM organization_invitations WHERE id = ?", (invitation_id,)
+    ).fetchone()["revoked_at"] is None
+
+
+def test_invitation_rotation_rechecks_actor_role_atomically(db, monkeypatch):
+    org, owner, admin, _, _ = setup_org(db)
+    invitation_id, original_token = create_invitation(
+        db, organization_id=org, actor_user_id=owner, email="rotate-race@example.com"
+    )
+    original_hash = db.execute(
+        "SELECT token_hash FROM organization_invitations WHERE id = ?", (invitation_id,)
+    ).fetchone()["token_hash"]
+    monkeypatch.setattr(team_management, "_actor_role", lambda *args, **kwargs: "owner")
+    db.execute(
+        "UPDATE memberships SET role = 'member' WHERE organization_id = ? AND user_id = ?",
+        (org, admin),
+    )
+    with pytest.raises(PermissionError, match="Only organization owners"):
+        rotate_invitation_token(
+            db, organization_id=org, actor_user_id=admin, invitation_id=invitation_id
+        )
+    current_hash = db.execute(
+        "SELECT token_hash FROM organization_invitations WHERE id = ?", (invitation_id,)
+    ).fetchone()["token_hash"]
+    assert current_hash == original_hash
+    assert original_token not in current_hash
 
 
 def test_duplicate_pending_invites_and_existing_members_are_rejected(db):
