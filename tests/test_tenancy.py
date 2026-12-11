@@ -2,6 +2,7 @@ import sqlite3
 
 import pytest
 
+import rankbridge.tenancy as tenancy
 from rankbridge.tenancy import (
     authenticate_tenant_api_key,
     create_organization,
@@ -84,6 +85,21 @@ def test_revoked_and_expired_keys_are_rejected(db):
     assert not revoke_tenant_api_key(db, organization_id=org_id, key_id=key_id)
     assert authenticate_tenant_api_key(db, key) is None
     assert not revoke_tenant_api_key(db, organization_id="other-org", key_id=expired_id)
+
+
+def test_api_key_revoked_during_authentication_is_rejected(db, monkeypatch):
+    org_id, _ = create_org(db, "subject-revocation-race")
+    key_id, raw_key = create_tenant_api_key(
+        db, organization_id=org_id, name="Race", scopes=["projects:read"]
+    )
+    original_compare = tenancy.hmac.compare_digest
+
+    def revoke_after_lookup(stored_hash, supplied_hash):
+        assert revoke_tenant_api_key(db, organization_id=org_id, key_id=key_id)
+        return original_compare(stored_hash, supplied_hash)
+
+    monkeypatch.setattr(tenancy.hmac, "compare_digest", revoke_after_lookup)
+    assert authenticate_tenant_api_key(db, raw_key) is None
 
 
 def test_invalid_scopes_and_unknown_organizations_are_rejected(db):
