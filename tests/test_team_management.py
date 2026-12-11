@@ -1,5 +1,7 @@
 import sqlite3
 
+import rankbridge.team_management as team_management
+
 import pytest
 
 from rankbridge.team_management import (
@@ -136,6 +138,24 @@ def test_revocation_is_organization_scoped_and_blocks_acceptance(db):
     )
     with pytest.raises(ValueError):
         accept_invitation(db, token=token, verified_email="person@example.com", user_id=invitee)
+
+
+def test_invitation_insert_rechecks_actor_role_atomically(db, monkeypatch):
+    org, _, admin, _, _ = setup_org(db)
+    # Simulate the actor being demoted after the preliminary authorization read.
+    monkeypatch.setattr(team_management, "_actor_role", lambda *args, **kwargs: "owner")
+    db.execute(
+        "UPDATE memberships SET role = 'member' WHERE organization_id = ? AND user_id = ?",
+        (org, admin),
+    )
+    with pytest.raises(PermissionError, match="Only organization owners"):
+        create_invitation(
+            db, organization_id=org, actor_user_id=admin,
+            email="race@example.com", role="member",
+        )
+    assert db.execute(
+        "SELECT 1 FROM organization_invitations WHERE email = 'race@example.com'"
+    ).fetchone() is None
 
 
 def test_duplicate_pending_invites_and_existing_members_are_rejected(db):
