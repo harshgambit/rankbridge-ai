@@ -1,4 +1,6 @@
 import base64
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 
@@ -93,3 +95,42 @@ def test_connection_storage_is_encrypted_and_disconnect_removes_it(tmp_path):
         db, organization_id="org-a", encryption_key=KEY
     ) is None
     assert disconnect_gsc(db, organization_id="org-a") is False
+
+def test_gsc_oauth_state_is_consumed_once_under_concurrency(tmp_path):
+    import sqlite3
+
+    database_path = tmp_path / "gsc-concurrent-state.sqlite3"
+    db = sqlite3.connect(database_path)
+    db.row_factory = sqlite3.Row
+    initialize_gsc_schema(db)
+    transaction = create_gsc_transaction(
+        db,
+        client_id="google-client",
+        redirect_uri="https://app.example.test/integrations/google-search-console/callback",
+        organization_id="org-a",
+        user_id="user-a",
+    )
+    db.commit()
+    db.close()
+    barrier = Barrier(2)
+
+    def consume():
+        connection = sqlite3.connect(database_path, timeout=5)
+        connection.row_factory = sqlite3.Row
+        try:
+            barrier.wait(timeout=5)
+            return consume_gsc_transaction(
+                connection,
+                state=transaction.state,
+                organization_id="org-a",
+                user_id="user-a",
+            )
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(lambda _: consume(), range(2)))
+
+    assert sum(result is not None for result in results) == 1
+    consumed = next(result for result in results if result is not None)
+    assert consumed.code_verifier == transaction.code_verifier
