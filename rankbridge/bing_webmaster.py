@@ -116,24 +116,33 @@ def consume_bing_transaction(
     db.execute("BEGIN IMMEDIATE")
     try:
         row = db.execute(
-            """SELECT organization_id, user_id, expires_at
-               FROM bing_oauth_states WHERE state_hash = ?""",
-            (state_hash,),
+            """SELECT organization_id, user_id
+               FROM bing_oauth_states
+               WHERE state_hash = ? AND expires_at > ?""",
+            (state_hash, now),
         ).fetchone()
         if (
             row is None
             or row["organization_id"] != organization_id
             or row["user_id"] != user_id
-            or row["expires_at"] <= now
         ):
-            db.execute("DELETE FROM bing_oauth_states WHERE state_hash = ?", (state_hash,))
+            # A callback from the wrong session must not invalidate the owner's state.
             db.commit()
             return False
-        db.execute("DELETE FROM bing_oauth_states WHERE state_hash = ?", (state_hash,))
+        deleted = db.execute(
+            """DELETE FROM bing_oauth_states
+               WHERE state_hash = ? AND organization_id = ? AND user_id = ?
+                 AND expires_at > ?""",
+            (state_hash, organization_id, user_id, now),
+        )
+        if deleted.rowcount != 1:
+            db.rollback()
+            return False
         db.commit()
         return True
     except Exception:
-        db.rollback()
+        if db.in_transaction:
+            db.rollback()
         raise
 
 

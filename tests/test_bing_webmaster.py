@@ -1,6 +1,8 @@
 import base64
 import json
 import secrets
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
@@ -595,3 +597,65 @@ def test_bing_oauth_callback_is_rate_limited_before_state_validation(tmp_path, m
     )
     assert response.status_code == 429
     assert int(response.headers["Retry-After"]) > 0
+
+
+
+def test_bing_oauth_state_wrong_binding_does_not_invalidate_owner_state(tmp_path):
+    import sqlite3
+
+    db = sqlite3.connect(tmp_path / "bing-state-binding.sqlite3")
+    db.row_factory = sqlite3.Row
+    db.execute("CREATE TABLE organizations (id TEXT PRIMARY KEY)")
+    db.execute("CREATE TABLE users (id TEXT PRIMARY KEY)")
+    db.execute("INSERT INTO organizations VALUES ('org-a')")
+    db.execute("INSERT INTO users VALUES ('user-a')")
+    initialize_bing_schema(db)
+    transaction = create_bing_transaction(
+        db, client_id="bing-client", redirect_uri=BING_REDIRECT,
+        organization_id="org-a", user_id="user-a",
+    )
+    db.commit()
+
+    assert consume_bing_transaction(
+        db, state=transaction.state, organization_id="org-b", user_id="user-a",
+    ) is False
+    assert consume_bing_transaction(
+        db, state=transaction.state, organization_id="org-a", user_id="user-a",
+    ) is True
+
+
+def test_bing_oauth_state_is_consumed_once_under_concurrency(tmp_path):
+    import sqlite3
+
+    database_path = tmp_path / "bing-concurrent-state.sqlite3"
+    db = sqlite3.connect(database_path)
+    db.row_factory = sqlite3.Row
+    db.execute("CREATE TABLE organizations (id TEXT PRIMARY KEY)")
+    db.execute("CREATE TABLE users (id TEXT PRIMARY KEY)")
+    db.execute("INSERT INTO organizations VALUES ('org-a')")
+    db.execute("INSERT INTO users VALUES ('user-a')")
+    initialize_bing_schema(db)
+    transaction = create_bing_transaction(
+        db, client_id="bing-client", redirect_uri=BING_REDIRECT,
+        organization_id="org-a", user_id="user-a",
+    )
+    db.commit()
+    db.close()
+    barrier = Barrier(2)
+
+    def consume():
+        connection = sqlite3.connect(database_path, timeout=5)
+        connection.row_factory = sqlite3.Row
+        try:
+            barrier.wait(timeout=5)
+            return consume_bing_transaction(
+                connection, state=transaction.state,
+                organization_id="org-a", user_id="user-a",
+            )
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(lambda _: consume(), range(2)))
+
+    assert sum(result is True for result in results) == 1
