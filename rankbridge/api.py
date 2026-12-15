@@ -759,6 +759,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         settings = gsc_settings()
         from .google_search_console import create_gsc_transaction
         with _connect(db_path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            require_workspace_admin(principal, db)
             transaction = create_gsc_transaction(
                 db, client_id=settings["client_id"],
                 redirect_uri=settings["redirect_uri"],
@@ -785,6 +787,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         principal: RequestPrincipal = Depends(authenticate),
     ):
         require_browser_principal(principal)
+        require_workspace_admin(principal)
         if error or not code or not state:
             raise HTTPException(status_code=400, detail="Google Search Console authorization was not completed.")
         from http.cookies import SimpleCookie
@@ -834,6 +837,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             if GOOGLE_SCOPE not in granted_scopes:
                 raise ValueError("Google did not grant the requested read-only Search Console scope.")
             with _connect(db_path) as db:
+                db.execute("BEGIN IMMEDIATE")
+                require_workspace_admin(principal, db)
                 save_gsc_connection(
                     db, organization_id=principal.organization_id,
                     user_id=principal.actor_user_id, refresh_token=refresh_token,
@@ -1352,6 +1357,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                 # The response tells the user that provider-side revocation needs follow-up.
                 provider_revocation = "not_confirmed"
         with _connect(db_path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            require_workspace_admin(principal, db)
             removed = disconnect_gsc(db, organization_id=principal.organization_id)
             if removed:
                 record_tenant_event(
@@ -3562,6 +3569,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     @app.get("/integrations/bing-webmaster/connect", include_in_schema=False)
     def bing_connect(principal: RequestPrincipal = Depends(authenticate)):
         require_browser_principal(principal)
+        require_workspace_admin(principal)
         _apply_scoped_rate_limit(
             subject_type="operator" if principal.operator else "organization",
             subject_id="operator" if principal.operator else (
@@ -3575,6 +3583,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         settings = bing_settings()
         from .bing_webmaster import create_bing_transaction
         with _connect(db_path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            require_workspace_admin(principal, db)
             transaction = create_bing_transaction(
                 db, client_id=settings["client_id"],
                 redirect_uri=settings["redirect_uri"],
@@ -3601,6 +3611,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         principal: RequestPrincipal = Depends(authenticate),
     ):
         require_browser_principal(principal)
+        require_workspace_admin(principal)
         _apply_scoped_rate_limit(
             subject_type="operator" if principal.operator else "organization",
             subject_id="operator" if principal.operator else (
@@ -3643,6 +3654,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             # Validate the bearer token against the read-only site listing before persisting it.
             get_bing_user_sites(token_payload["access_token"])
             with _connect(db_path) as db:
+                db.execute("BEGIN IMMEDIATE")
+                require_workspace_admin(principal, db)
                 save_bing_connection(
                     db, organization_id=principal.organization_id,
                     user_id=principal.actor_user_id,
@@ -3668,6 +3681,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         principal: RequestPrincipal = Depends(authenticate),
     ):
         require_browser_principal(principal)
+        require_workspace_admin(principal)
         _apply_scoped_rate_limit(
             subject_type="operator" if principal.operator else "organization",
             subject_id="operator" if principal.operator else (
@@ -4184,6 +4198,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     def disconnect_bing_webmaster(principal: RequestPrincipal = Depends(authenticate)):
         require_browser_principal(principal)
         require_scope(principal, "audits:write")
+        require_workspace_admin(principal)
         _apply_scoped_rate_limit(
             subject_type="operator" if principal.operator else "organization",
             subject_id="operator" if principal.operator else (
@@ -4196,6 +4211,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         )
         from .bing_webmaster import disconnect_bing
         with _connect(db_path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            require_workspace_admin(principal, db)
             removed = disconnect_bing(db, organization_id=principal.organization_id)
             db.execute(
                 """UPDATE bing_sync_schedules
@@ -4927,6 +4944,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     def gsc_disconnect(principal: RequestPrincipal = Depends(authenticate)):
         require_browser_principal(principal)
         require_scope(principal, "audits:write")
+        require_workspace_admin(principal)
         _apply_scoped_rate_limit(
             subject_type="operator" if principal.operator else "organization",
             subject_id="operator" if principal.operator else (
