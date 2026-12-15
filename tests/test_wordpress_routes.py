@@ -579,3 +579,56 @@ def test_wordpress_lock_resolution_quota_precedes_confirmation_and_connection_lo
                  AND action = 'integration.wordpress.post_lock.manually_resolved'""",
             (organization_id,),
         ).fetchone()[0] == 0
+
+
+
+def test_wordpress_connect_requires_workspace_admin(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    organization_id, session, cookies = browser_identity(client, "wp-member-connect-denied")
+    with api._connect(client.app.state.database_path) as db:
+        db.execute(
+            "UPDATE memberships SET role = 'member' WHERE organization_id = ? AND user_id = ?",
+            (organization_id, session.user_id),
+        )
+    external_calls = []
+    monkeypatch.setattr(httpx, "get", lambda *args, **kwargs: external_calls.append(args))
+    response = client.post(
+        "/v1/integrations/wordpress/connect",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={
+            "site_url": "https://example.com",
+            "username": "reviewer",
+            "application_password": "generatedapplicationpassword",
+        },
+    )
+    assert response.status_code == 403
+    assert external_calls == []
+
+
+def test_wordpress_disconnect_requires_workspace_admin(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    organization_id, session, cookies = browser_identity(client, "wp-viewer-disconnect-denied")
+    from rankbridge.wordpress import save_wordpress_connection
+    with api._connect(client.app.state.database_path) as db:
+        save_wordpress_connection(
+            db, organization_id=organization_id, site_url="https://example.com",
+            username="reviewer", application_password="storedpassword",
+            wp_user_id=42, wp_user_name="Reviewer", roles=["subscriber"],
+            capabilities={"read": True}, encryption_key=ENCRYPTION_KEY,
+        )
+        db.execute(
+            "UPDATE memberships SET role = 'viewer' WHERE organization_id = ? AND user_id = ?",
+            (organization_id, session.user_id),
+        )
+    response = client.delete(
+        "/v1/integrations/wordpress",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert response.status_code == 403
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            "SELECT 1 FROM wordpress_connections WHERE organization_id = ?",
+            (organization_id,),
+        ).fetchone() is not None
