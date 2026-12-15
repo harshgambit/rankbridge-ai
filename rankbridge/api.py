@@ -795,6 +795,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         try:
             cookie.load(cookie_header or "")
             cookie_state = cookie["rb_gsc_state"].value
+        except HTTPException:
+            raise
         except Exception:
             raise HTTPException(status_code=400, detail="Google OAuth state cookie is missing.")
         if not hmac.compare_digest(cookie_state, state):
@@ -3666,6 +3668,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     db, principal, action="integration.bing_webmaster.connected",
                     resource_type="integration", resource_id="bing_webmaster",
                 )
+        except HTTPException:
+            raise
         except Exception as exc:
             raise HTTPException(
                 status_code=502,
