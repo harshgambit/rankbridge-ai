@@ -1707,6 +1707,22 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         return key
 
+    def require_workspace_admin(principal: RequestPrincipal) -> None:
+        """Restrict integration credential changes to current workspace owners/admins."""
+        if not principal.actor_user_id or not principal.organization_id:
+            raise HTTPException(status_code=403, detail="A signed-in workspace administrator is required.")
+        with _connect(db_path) as db:
+            membership = db.execute(
+                """SELECT role FROM memberships
+                   WHERE organization_id = ? AND user_id = ?""",
+                (principal.organization_id, principal.actor_user_id),
+            ).fetchone()
+        if membership is None or membership["role"] not in {"owner", "admin"}:
+            raise HTTPException(
+                status_code=403,
+                detail="Only workspace owners and admins can manage integration credentials.",
+            )
+
     @app.post("/v1/integrations/wordpress/connect", status_code=201, dependencies=auth)
     def wordpress_connect(
         payload: WordPressConnect,
@@ -5475,6 +5491,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     ):
         require_browser_principal(principal)
         require_scope(principal, "audits:write")
+        require_workspace_admin(principal)
         _apply_scoped_rate_limit(
             subject_type="operator" if principal.operator else "organization",
             subject_id="operator" if principal.operator else (
@@ -5672,6 +5689,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
     def wordpress_disconnect(principal: RequestPrincipal = Depends(authenticate)):
         require_browser_principal(principal)
         require_scope(principal, "audits:write")
+        require_workspace_admin(principal)
         _apply_scoped_rate_limit(
             subject_type="operator" if principal.operator else "organization",
             subject_id="operator" if principal.operator else (
