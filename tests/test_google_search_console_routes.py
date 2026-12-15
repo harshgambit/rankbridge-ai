@@ -451,3 +451,43 @@ def test_gsc_oauth_callback_is_rate_limited_before_state_validation(client, monk
     )
     assert response.status_code == 429
     assert int(response.headers["Retry-After"]) > 0
+
+
+def test_gsc_connect_requires_workspace_admin(client, monkeypatch):
+    organization_id, session, cookies = create_browser_identity(client, subject="gsc-member-connect")
+    with api._connect(client.app.state.database_path) as db:
+        db.execute(
+            "UPDATE memberships SET role = 'member' WHERE organization_id = ? AND user_id = ?",
+            (organization_id, session.user_id),
+        )
+    response = client.get("/integrations/google-search-console/connect", cookies=cookies)
+    assert response.status_code == 403
+
+
+def test_gsc_disconnect_requires_workspace_admin(client, monkeypatch):
+    configure_google(monkeypatch)
+    organization_id, session, cookies = create_browser_identity(client, subject="gsc-member-disconnect")
+    from rankbridge.google_search_console import save_gsc_connection
+    with api._connect(client.app.state.database_path) as db:
+        save_gsc_connection(
+            db, organization_id=organization_id, user_id=session.user_id,
+            refresh_token="must-remain-connected", encryption_key=ENCRYPTION_KEY,
+        )
+        db.execute(
+            "UPDATE memberships SET role = 'member' WHERE organization_id = ? AND user_id = ?",
+            (organization_id, session.user_id),
+        )
+    revoke_calls = []
+    monkeypatch.setattr(httpx, "post", lambda *args, **kwargs: revoke_calls.append(args))
+    response = client.delete(
+        "/v1/integrations/google-search-console",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert response.status_code == 403
+    assert revoke_calls == []
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            "SELECT 1 FROM gsc_connections WHERE organization_id = ?",
+            (organization_id,),
+        ).fetchone() is not None
