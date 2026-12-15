@@ -1707,31 +1707,6 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         return key
 
-    def require_workspace_admin(
-        principal: RequestPrincipal, db: sqlite3.Connection | None = None,
-    ) -> None:
-        """Restrict integration credential changes to current workspace owners/admins."""
-        if not principal.actor_user_id or not principal.organization_id:
-            raise HTTPException(status_code=403, detail="A signed-in workspace administrator is required.")
-        if db is None:
-            with _connect(db_path) as connection:
-                membership = connection.execute(
-                    """SELECT role FROM memberships
-                       WHERE organization_id = ? AND user_id = ?""",
-                    (principal.organization_id, principal.actor_user_id),
-                ).fetchone()
-        else:
-            membership = db.execute(
-                """SELECT role FROM memberships
-                   WHERE organization_id = ? AND user_id = ?""",
-                (principal.organization_id, principal.actor_user_id),
-            ).fetchone()
-        if membership is None or membership["role"] not in {"owner", "admin"}:
-            raise HTTPException(
-                status_code=403,
-                detail="Only workspace owners and admins can manage integration credentials.",
-            )
-
     @app.post("/v1/integrations/wordpress/connect", status_code=201, dependencies=auth)
     def wordpress_connect(
         payload: WordPressConnect,
@@ -1806,8 +1781,6 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     detail="This account has write capabilities. Enable the explicit write mode or use a read-only WordPress account.",
                 )
             with _connect(db_path) as db:
-                db.execute("BEGIN IMMEDIATE")
-                require_workspace_admin(principal, db)
                 from .wordpress import save_wordpress_connection
                 save_wordpress_connection(
                     db, organization_id=principal.organization_id,
@@ -1920,8 +1893,6 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         require_scope(principal, "audits:write")
         from .wordpress import disconnect_wordpress
         with _connect(db_path) as db:
-            db.execute("BEGIN IMMEDIATE")
-            require_workspace_admin(principal, db)
             removed = disconnect_wordpress(db, organization_id=principal.organization_id)
             if removed:
                 record_tenant_event(
@@ -5497,6 +5468,31 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         return key
 
+    def require_workspace_admin(
+        principal: RequestPrincipal, db: sqlite3.Connection | None = None,
+    ) -> None:
+        """Restrict integration credential changes to current workspace owners/admins."""
+        if not principal.actor_user_id or not principal.organization_id:
+            raise HTTPException(status_code=403, detail="A signed-in workspace administrator is required.")
+        if db is None:
+            with _connect(db_path) as connection:
+                membership = connection.execute(
+                    """SELECT role FROM memberships
+                       WHERE organization_id = ? AND user_id = ?""",
+                    (principal.organization_id, principal.actor_user_id),
+                ).fetchone()
+        else:
+            membership = db.execute(
+                """SELECT role FROM memberships
+                   WHERE organization_id = ? AND user_id = ?""",
+                (principal.organization_id, principal.actor_user_id),
+            ).fetchone()
+        if membership is None or membership["role"] not in {"owner", "admin"}:
+            raise HTTPException(
+                status_code=403,
+                detail="Only workspace owners and admins can manage integration credentials.",
+            )
+
     @app.post("/v1/integrations/wordpress/connect", status_code=201, dependencies=auth)
     def wordpress_connect(
         payload: WordPressConnect,
@@ -5582,6 +5578,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                     detail="This account has write capabilities. Enable the explicit write mode or use a read-only WordPress account.",
                 )
             with _connect(db_path) as db:
+                db.execute("BEGIN IMMEDIATE")
+                require_workspace_admin(principal, db)
                 from .wordpress import save_wordpress_connection
                 save_wordpress_connection(
                     db, organization_id=principal.organization_id,
@@ -5715,6 +5713,8 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         )
         from .wordpress import disconnect_wordpress
         with _connect(db_path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            require_workspace_admin(principal, db)
             removed = disconnect_wordpress(db, organization_id=principal.organization_id)
             if removed:
                 record_tenant_event(
