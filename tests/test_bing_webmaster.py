@@ -659,3 +659,40 @@ def test_bing_oauth_state_is_consumed_once_under_concurrency(tmp_path):
         results = list(executor.map(lambda _: consume(), range(2)))
 
     assert sum(result is True for result in results) == 1
+
+
+def test_bing_connect_requires_workspace_admin(tmp_path, monkeypatch):
+    client = configured_client(tmp_path, monkeypatch)
+    organization_id, user_id, session, cookies = create_browser_user(
+        client, subject="bing-member-connect", connected=False,
+    )
+    with api._connect(client.app.state.database_path) as db:
+        db.execute(
+            "UPDATE memberships SET role = 'member' WHERE organization_id = ? AND user_id = ?",
+            (organization_id, user_id),
+        )
+    response = client.get("/integrations/bing-webmaster/connect", cookies=cookies)
+    assert response.status_code == 403
+
+
+def test_bing_disconnect_requires_workspace_admin(tmp_path, monkeypatch):
+    client = configured_client(tmp_path, monkeypatch)
+    organization_id, user_id, session, cookies = create_browser_user(
+        client, subject="bing-member-disconnect", connected=True,
+    )
+    with api._connect(client.app.state.database_path) as db:
+        db.execute(
+            "UPDATE memberships SET role = 'member' WHERE organization_id = ? AND user_id = ?",
+            (organization_id, user_id),
+        )
+    response = client.delete(
+        "/v1/integrations/bing-webmaster",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+    )
+    assert response.status_code == 403
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            "SELECT 1 FROM bing_connections WHERE organization_id = ?",
+            (organization_id,),
+        ).fetchone() is not None
