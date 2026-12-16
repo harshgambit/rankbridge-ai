@@ -696,3 +696,37 @@ def test_bing_disconnect_requires_workspace_admin(tmp_path, monkeypatch):
             "SELECT 1 FROM bing_connections WHERE organization_id = ?",
             (organization_id,),
         ).fetchone() is not None
+
+
+
+def test_bing_callback_rejects_member_after_admin_demotion(tmp_path, monkeypatch):
+    client = configured_client(tmp_path, monkeypatch)
+    organization_id, user_id, session, cookies = create_browser_user(
+        client, subject="bing-callback-demoted-admin", connected=False,
+    )
+    login = client.get(
+        "/integrations/bing-webmaster/connect",
+        cookies=cookies,
+    )
+    assert login.status_code == 302
+    state = parse_qs(urlparse(login.headers["location"]).query)["state"][0]
+    callback_cookies = {**cookies, "rb_bing_state": state}
+    with api._connect(client.app.state.database_path) as db:
+        db.execute(
+            "UPDATE memberships SET role = 'member' WHERE organization_id = ? AND user_id = ?",
+            (organization_id, user_id),
+        )
+    provider_calls = []
+    monkeypatch.setattr(httpx, "post", lambda *args, **kwargs: provider_calls.append(args))
+    response = client.get(
+        "/integrations/bing-webmaster/callback",
+        params={"code": "authorization-code", "state": state},
+        cookies=callback_cookies,
+    )
+    assert response.status_code == 403
+    assert provider_calls == []
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            "SELECT 1 FROM bing_oauth_transactions WHERE organization_id = ? AND user_id = ?",
+            (organization_id, user_id),
+        ).fetchone() is not None
