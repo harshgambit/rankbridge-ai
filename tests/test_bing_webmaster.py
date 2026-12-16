@@ -727,6 +727,6 @@ def test_bing_callback_rejects_member_after_admin_demotion(tmp_path, monkeypatch
     assert provider_calls == []
     with api._connect(client.app.state.database_path) as db:
         assert db.execute(
-            "SELECT 1 FROM bing_oauth_transactions WHERE organization_id = ? AND user_id = ?",
+            "SELECT 1 FROM bing_oauth_states WHERE organization_id = ? AND user_id = ?",
             (organization_id, user_id),
         ).fetchone() is not None
