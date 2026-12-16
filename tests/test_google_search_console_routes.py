@@ -523,6 +523,6 @@ def test_gsc_callback_rejects_member_after_admin_demotion(client, monkeypatch):
     assert provider_calls == []
     with api._connect(client.app.state.database_path) as db:
         assert db.execute(
-            "SELECT 1 FROM gsc_oauth_transactions WHERE organization_id = ? AND user_id = ?",
+            "SELECT 1 FROM gsc_oauth_states WHERE organization_id = ? AND user_id = ?",
             (organization_id, session.user_id),
         ).fetchone() is not None
