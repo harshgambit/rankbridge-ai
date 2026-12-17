@@ -491,3 +491,38 @@ def test_gsc_disconnect_requires_workspace_admin(client, monkeypatch):
             "SELECT 1 FROM gsc_connections WHERE organization_id = ?",
             (organization_id,),
         ).fetchone() is not None
+
+
+
+def test_gsc_callback_rejects_member_after_admin_demotion(client, monkeypatch):
+    configure_google(monkeypatch)
+    organization_id, session, cookies = create_browser_identity(
+        client, subject="gsc-callback-demoted-admin",
+    )
+    login = client.get(
+        "/integrations/google-search-console/connect",
+        cookies=cookies,
+        follow_redirects=False,
+    )
+    assert login.status_code == 302
+    state = parse_qs(urlparse(login.headers["location"]).query)["state"][0]
+    callback_cookies = {**cookies, "rb_gsc_state": state}
+    with api._connect(client.app.state.database_path) as db:
+        db.execute(
+            "UPDATE memberships SET role = 'member' WHERE organization_id = ? AND user_id = ?",
+            (organization_id, session.user_id),
+        )
+    provider_calls = []
+    monkeypatch.setattr(httpx, "post", lambda *args, **kwargs: provider_calls.append(args))
+    response = client.get(
+        "/integrations/google-search-console/callback",
+        params={"code": "authorization-code", "state": state},
+        cookies=callback_cookies,
+    )
+    assert response.status_code == 403
+    assert provider_calls == []
+    with api._connect(client.app.state.database_path) as db:
+        assert db.execute(
+            "SELECT 1 FROM gsc_oauth_states WHERE organization_id = ? AND user_id = ?",
+            (organization_id, session.user_id),
+        ).fetchone() is not None
