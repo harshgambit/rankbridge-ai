@@ -7,7 +7,6 @@ SKIP LOCKED and a monotonically increasing fencing token for ownership.
 """
 from __future__ import annotations
 
-from datetime import timedelta
 from typing import Any
 
 
