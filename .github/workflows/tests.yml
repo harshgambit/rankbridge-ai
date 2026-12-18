@@ -5,13 +5,29 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: rankbridge
+          POSTGRES_PASSWORD: rankbridge_test
+          POSTGRES_DB: rankbridge_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rankbridge -d rankbridge_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      RANKBRIDGE_TEST_POSTGRES_URL: postgresql://rankbridge:rankbridge_test@localhost:5432/rankbridge_test
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-      - name: Install test and authentication extras together
-        run: python -m pip install -e ".[dev,auth]"
+      - name: Install test, authentication and PostgreSQL extras together
+        run: python -m pip install -e ".[dev,auth,postgres]"
       - run: pytest
       - run: python -m pip wheel . --no-deps --wheel-dir dist
       - name: Audit installed Python dependencies for known vulnerabilities
@@ -40,76 +56,15 @@ jobs:
           docker compose up --detach --build
           healthy=false
           for attempt in $(seq 1 30); do
-            if curl --fail --silent http://127.0.0.1:8000/health; then
-              healthy=true
-              break
-            fi
+            if curl --fail --silent http://127.0.0.1:8000/health; then healthy=true; break; fi
             sleep 2
           done
-          if [ "$healthy" != "true" ]; then
-            docker compose logs
-            docker compose down --volumes
-            exit 1
-          fi
-          if ! docker compose ps --services --filter status=running | grep -qx rankbridge-worker; then
-            docker compose logs rankbridge-worker
-            docker compose down --volumes
-            exit 1
-          fi
-          # The ingress gateway has no outbound NAT of its own.
+          if [ "$healthy" != "true" ]; then docker compose logs; docker compose down --volumes; exit 1; fi
+          if ! docker compose ps --services --filter status=running | grep -qx rankbridge-worker; then docker compose logs rankbridge-worker; docker compose down --volumes; exit 1; fi
           docker compose exec --no-TTY api-gateway sh -c 'if nc -z -w 2 1.1.1.1 443; then echo "gateway unexpectedly has direct public egress"; exit 1; fi'
-          # Confirm the operator-supplied hostname was parsed into the active Squid ACL.
           docker compose exec --no-TTY egress-proxy sh -c 'grep -qx "api.github.com" /etc/squid/api-allowed-domains.txt'
-          # API and worker use the restricted provider listener (3129).
-          docker compose exec --no-TTY rankbridge python - <<'PY'
-          import socket
-          import httpx
-          import os
-
-          proxy = "http://egress-proxy:3129"
-          assert os.environ["RANKBRIDGE_API_EGRESS_PROXY"] == proxy
-          assert os.environ["HTTPS_PROXY"] == proxy
-          assert os.environ["HTTP_PROXY"] == proxy
-          assert os.environ["https_proxy"] == proxy
-          assert os.environ["http_proxy"] == proxy
-          assert os.environ["NO_PROXY"] == "localhost,127.0.0.1,::1"
-          socket.getaddrinfo("accounts.google.com", 443)
-          try:
-              socket.create_connection(("1.1.1.1", 443), timeout=2)
-          except OSError:
-              pass
-          else:
-              raise AssertionError("API unexpectedly has direct public egress")
-
-          public = httpx.get("https://accounts.google.com", timeout=10)
-          assert public.status_code != 403, public.status_code
-          PY
           docker compose exec --no-TTY rankbridge python scripts/verify_api_proxy_policy.py
           docker compose exec --no-TTY rankbridge python scripts/verify_proxy_policy.py
-          docker compose exec --no-TTY rankbridge-worker python - <<'PY'
-          import socket
-          import httpx
-          import os
-
-          proxy = "http://egress-proxy:3129"
-          assert os.environ["RANKBRIDGE_API_EGRESS_PROXY"] == proxy
-          assert os.environ["HTTPS_PROXY"] == proxy
-          assert os.environ["HTTP_PROXY"] == proxy
-          assert os.environ["https_proxy"] == proxy
-          assert os.environ["http_proxy"] == proxy
-          assert os.environ["NO_PROXY"] == "localhost,127.0.0.1,::1"
-          socket.getaddrinfo("accounts.google.com", 443)
-          try:
-              socket.create_connection(("1.1.1.1", 443), timeout=2)
-          except OSError:
-              pass
-          else:
-              raise AssertionError("worker unexpectedly has direct public egress")
-
-          # Scheduled Search Console and Bing syncs use the allowlisted listener.
-          public = httpx.get("https://accounts.google.com", timeout=10)
-          assert public.status_code != 403, public.status_code
-          PY
           docker compose exec --no-TTY rankbridge-worker python scripts/verify_api_proxy_policy.py
           docker compose exec --no-TTY rankbridge-worker python scripts/verify_proxy_policy.py
           docker compose down --volumes
@@ -118,5 +73,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
       - name: Validate dashboard JavaScript syntax
         run: node --check rankbridge/static/dashboard.js
