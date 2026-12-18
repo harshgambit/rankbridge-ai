@@ -10,7 +10,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: python -m pip install -e ".[dev]"
+      - name: Install test and authentication extras together
+        run: python -m pip install -e ".[dev,auth]"
       - run: pytest
       - run: python -m pip wheel . --no-deps --wheel-dir dist
       - name: Audit installed Python dependencies for known vulnerabilities
