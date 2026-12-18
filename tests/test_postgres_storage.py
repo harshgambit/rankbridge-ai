@@ -30,7 +30,7 @@ def test_postgres_connection_round_trip_and_transaction_rollback():
     try:
         options = f"-csearch_path={schema}"
         separator = "&" if "?" in database_url else "?"
-        with connect_postgres(database_url + separator + "options=" + options) as connection:
+        with connect_postgres(database_url + separator + "options=-c%20search_path%3D" + schema) as connection:
             connection.execute(
                 "CREATE TABLE storage_probe (id integer PRIMARY KEY, value text NOT NULL)"
             )
