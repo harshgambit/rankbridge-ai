@@ -753,3 +753,38 @@ def test_wordpress_draft_rate_limit_blocks_provider_calls(tmp_path, monkeypatch)
     assert second.status_code == 429
     assert int(second.headers["Retry-After"]) > 0
     assert calls == {"wordpress": 1, "ai": 1}
+
+def test_wordpress_manual_lock_resolution_requires_workspace_admin(tmp_path, monkeypatch):
+    client = setup_client(tmp_path, monkeypatch)
+    organization_id, session, cookies = identity(
+        client, "wp-lock-member-resolution", write_enabled=True,
+    )
+    with api._connect(client.app.state.database_path) as db:
+        db.execute(
+            """INSERT INTO wordpress_post_locks
+               (organization_id, site_url, post_id, lock_token, status,
+                lease_expires_at, reason, created_at, updated_at)
+               VALUES (?, 'https://example.com', 7, 'member-stuck-lock',
+                       'needs_reconciliation', NULL, 'uncertain update',
+                       '2026-12-01T00:00:00+00:00', '2026-12-01T00:00:00+00:00')""",
+            (organization_id,),
+        )
+        db.execute(
+            "UPDATE memberships SET role = 'member' WHERE organization_id = ? AND user_id = ?",
+            (organization_id, session.user_id),
+        )
+    response = client.post(
+        "/v1/integrations/wordpress/posts/7/resolve-lock",
+        cookies=cookies,
+        headers={"X-CSRF-Token": session.csrf_token},
+        json={"confirm_manual_review": True, "comment": "Inspected live post manually."},
+    )
+    assert response.status_code == 403
+    with api._connect(client.app.state.database_path) as db:
+        lock = db.execute(
+            """SELECT status FROM wordpress_post_locks
+               WHERE organization_id = ? AND site_url = ? AND post_id = 7""",
+            (organization_id, "https://example.com"),
+        ).fetchone()
+    assert lock["status"] == "needs_reconciliation"
+

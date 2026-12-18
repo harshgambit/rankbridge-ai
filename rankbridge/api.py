@@ -6421,6 +6421,7 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         """Clear a blocked post lock only after explicit manual inspection."""
         require_browser_principal(principal)
         require_scope(principal, "audits:write")
+        require_workspace_admin(principal)
         _apply_scoped_rate_limit(
             subject_type="operator" if principal.operator else "organization",
             subject_id="operator" if principal.operator else (
@@ -6448,6 +6449,10 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
         if not connection.write_enabled:
             raise HTTPException(status_code=403, detail="WordPress write mode is not enabled.")
         with _connect(db_path) as db:
+            # Serialize role validation and lock mutation so a concurrent demotion
+            # cannot authorize a stale manual-reconciliation request.
+            db.execute("BEGIN IMMEDIATE")
+            require_workspace_admin(principal, db)
             lock = db.execute(
                 """SELECT status, reason FROM wordpress_post_locks
                    WHERE organization_id = ? AND site_url = ? AND post_id = ?""",
@@ -6467,12 +6472,14 @@ def create_app(*, api_key: str | None = None, database_path: str | None = None) 
                      AND status IN ('applying', 'rolling_back')""",
                 (principal.organization_id, post_id),
             )
-            db.execute(
+            deleted = db.execute(
                 """DELETE FROM wordpress_post_locks
                    WHERE organization_id = ? AND site_url = ? AND post_id = ?
                      AND status = 'needs_reconciliation'""",
                 (principal.organization_id, connection.site_url, post_id),
             )
+            if deleted.rowcount != 1:
+                raise HTTPException(status_code=409, detail="The post lock changed; inspect it again before resolving.")
             record_tenant_event(
                 db, principal, action="integration.wordpress.post_lock.manually_resolved",
                 resource_type="wordpress_post", resource_id=str(post_id),
