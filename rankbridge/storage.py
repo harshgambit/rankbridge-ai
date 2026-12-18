@@ -1,13 +1,14 @@
 """Database connection boundary for RankBridge persistence backends.
 
-The current supported backend is SQLite. Application modules should obtain
-connections through this module (or a thin compatibility wrapper) so a future
-PostgreSQL implementation can be introduced without changing business logic.
+SQLite remains the active application backend. PostgreSQL support starts with
+an explicit connection primitive for migration and integration-test work; the
+application must not select it until all repositories and migrations are ported.
 """
 
 from __future__ import annotations
 
 import sqlite3
+from urllib.parse import urlsplit
 
 
 def connect_sqlite(
@@ -26,3 +27,30 @@ def connect_sqlite(
             raise ValueError("busy_timeout_ms cannot be negative.")
         connection.execute(f"PRAGMA busy_timeout = {int(busy_timeout_ms)}")
     return connection
+
+
+def connect_postgres(database_url: str, *, connect_timeout: int = 5):
+    """Open an explicit PostgreSQL connection using psycopg 3.
+
+    This helper deliberately does not replace SQLite in the API or worker:
+    their repositories still contain SQLite-specific SQL and schema setup.
+    Callers must opt in with a PostgreSQL URL and install the optional postgres extra.
+    """
+    parsed = urlsplit(database_url)
+    if parsed.scheme not in {"postgres", "postgresql"} or not parsed.hostname:
+        raise ValueError("database_url must be a PostgreSQL URL with a hostname.")
+    if connect_timeout < 1 or connect_timeout > 60:
+        raise ValueError("connect_timeout must be between 1 and 60 seconds.")
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise RuntimeError(
+            "PostgreSQL connections require the optional postgres extra."
+        ) from exc
+    return psycopg.connect(
+        database_url,
+        connect_timeout=connect_timeout,
+        row_factory=dict_row,
+        application_name="rankbridge-ai",
+    )
