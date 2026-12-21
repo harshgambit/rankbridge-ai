@@ -79,6 +79,42 @@ def claim_next_job(
         connection.execute(
             "SELECT pg_advisory_xact_lock(hashtext('rankbridge-audit-claim'))"
         )
+        # Terminalize cancelled jobs and expired leases that exhausted retries.
+        connection.execute(
+            """
+            UPDATE audit_queue
+            SET status = 'failed',
+                worker_id = NULL,
+                lease_expires_at = NULL,
+                updated_at = now(),
+                last_error = CASE
+                    WHEN cancel_requested THEN 'Cancelled by user.'
+                    ELSE 'Worker lease expired after maximum attempts.'
+                END
+            WHERE status IN ('queued', 'running')
+              AND (
+                  cancel_requested = TRUE
+                  OR (
+                      status = 'running'
+                      AND lease_expires_at < now()
+                      AND attempt_count >= %s
+                  )
+              )
+            """,
+            (max_attempts,),
+        )
+        connection.execute(
+            """
+            UPDATE audits AS a
+            SET status = 'failed',
+                finished_at = now(),
+                error = q.last_error
+            FROM audit_queue AS q
+            WHERE q.audit_id = a.id
+              AND q.status = 'failed'
+              AND a.status IN ('queued', 'running')
+            """
+        )
         row = connection.execute(
             """
             SELECT q.audit_id, q.max_pages, q.max_depth, q.timeout,
