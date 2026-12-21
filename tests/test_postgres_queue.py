@@ -232,3 +232,39 @@ def test_postgres_queue_enforces_tenant_limit_across_worker_connections(postgres
         ("org-concurrent",),
     ).fetchone()["count"]
     assert active == 1
+
+
+
+def test_postgres_queue_cancellation_wins_finalization_race(postgres_queue_connection):
+    db = postgres_queue_connection
+    _insert_job(db, "audit-cancel-race", "project-cancel-race", "org-cancel-race")
+    job = claim_next_job(db, worker_id="worker-race", lease_seconds=60)
+    assert job is not None
+
+    # A cancellation arrives after the worker claimed the job but before it finalizes.
+    db.execute(
+        "UPDATE audit_queue SET cancel_requested = TRUE WHERE audit_id = %s",
+        ("audit-cancel-race",),
+    )
+    assert finish_job(
+        db,
+        audit_id="audit-cancel-race",
+        worker_id="worker-race",
+        fencing_token=job["fencing_token"],
+        success=True,
+    )
+
+    queue = db.execute(
+        "SELECT status, worker_id, lease_expires_at, last_error FROM audit_queue WHERE audit_id = %s",
+        ("audit-cancel-race",),
+    ).fetchone()
+    audit = db.execute(
+        "SELECT status, error FROM audits WHERE id = %s",
+        ("audit-cancel-race",),
+    ).fetchone()
+    assert queue["status"] == "failed"
+    assert queue["worker_id"] is None
+    assert queue["lease_expires_at"] is None
+    assert queue["last_error"] == "Cancelled by user."
+    assert audit["status"] == "failed"
+    assert audit["error"] == "Cancelled by user."
