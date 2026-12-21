@@ -16,10 +16,12 @@ def main() -> None:
         custom = httpx.get("https://api.github.com/zen", timeout=10)
     except httpx.ProxyError as exc:
         raise AssertionError("operator-configured custom host was denied by Squid") from exc
-    if custom.status_code != 200:
-        raise AssertionError(
-            f"operator-configured custom host returned unexpected HTTP {custom.status_code}"
-        )
+    # A response (including an upstream HTTP 403) proves the HTTPS CONNECT
+    # tunnel was established. Squid's denied CONNECT is raised by HTTPX as a
+    # ProxyError above; do not confuse an origin policy response with an ACL
+    # denial.
+    if custom.status_code < 100 or custom.status_code > 599:
+        raise AssertionError("operator-configured custom host returned an invalid HTTP response")
 
     # General public browsing belongs on the crawler listener, not the
     # application-integration listener.

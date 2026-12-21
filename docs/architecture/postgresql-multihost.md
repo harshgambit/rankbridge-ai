@@ -58,3 +58,8 @@ Lease timestamps use database time (for example `CURRENT_TIMESTAMP`) for claimin
 - Redis Streams or Redis locks as a second authoritative job store.
 - Claiming multi-host readiness while any tenant, audit, integration, progress or credential data still lives only in a host-local SQLite file.
 - Automatic production data migration or destructive schema conversion.
+
+
+## First PostgreSQL migration revision
+
+The initial Alembic baseline is now present in `migrations/versions/0001_core_tenancy.py`. It creates the foundational organization, user, membership, invitation, project, audit, API-key, tenant-event and rate-limit tables. It is deliberately incomplete: the API and worker must remain on SQLite until the remaining schema and repository SQL have been ported. CI exercises both upgrade and downgrade against an isolated PostgreSQL schema.
