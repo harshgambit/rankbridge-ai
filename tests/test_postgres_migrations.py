@@ -21,7 +21,7 @@ def test_postgres_core_tenancy_migration_upgrade_and_downgrade():
         separator = "&" if "?" in database_url else "?"
         migration_url = database_url + separator + "options=-c%20search_path%3D" + schema
         config = Config("alembic.ini")
-        config.set_main_option("sqlalchemy.url", migration_url)
+        config.set_main_option("sqlalchemy.url", migration_url.replace("%", "%%"))
         command.upgrade(config, "head")
 
         with psycopg.connect(database_url, options=f"-c search_path={schema}", autocommit=True) as connection:
