@@ -221,7 +221,7 @@ def finish_job(
     with connection.transaction():
         owner = connection.execute(
             """
-            SELECT 1 FROM audit_queue
+            SELECT cancel_requested FROM audit_queue
             WHERE audit_id = %s AND worker_id = %s
               AND fencing_token = %s AND status = 'running'
               AND lease_expires_at > now()
@@ -231,7 +231,9 @@ def finish_job(
         ).fetchone()
         if owner is None:
             return False
-        state = "completed" if success else "failed"
+        cancelled = bool(owner["cancel_requested"])
+        state = "failed" if cancelled or not success else "completed"
+        final_error = "Cancelled by user." if cancelled else error
         connection.execute(
             """
             UPDATE audit_queue
@@ -239,7 +241,7 @@ def finish_job(
                 updated_at = now(), last_error = %s
             WHERE audit_id = %s AND worker_id = %s AND fencing_token = %s
             """,
-            (state, error, audit_id, worker_id, fencing_token),
+            (state, final_error, audit_id, worker_id, fencing_token),
         )
         connection.execute(
             """
@@ -247,6 +249,6 @@ def finish_job(
             SET status = %s, finished_at = now(), error = %s
             WHERE id = %s
             """,
-            (state, error, audit_id),
+            (state, final_error, audit_id),
         )
         return True
