@@ -123,3 +123,54 @@ def test_postgres_queue_rejects_invalid_claim_parameters(postgres_queue_connecti
         claim_next_job(postgres_queue_connection, worker_id=" ")
     with pytest.raises(ValueError, match="lease_seconds"):
         claim_next_job(postgres_queue_connection, worker_id="worker", lease_seconds=0)
+
+
+
+def test_postgres_queue_fails_expired_jobs_after_retry_limit(postgres_queue_connection):
+    db = postgres_queue_connection
+    _insert_job(db, "audit-exhausted", "project-exhausted", "org-exhausted")
+    db.execute(
+        """
+        UPDATE audit_queue
+        SET status = 'running', attempt_count = 3,
+            worker_id = 'dead-worker',
+            lease_expires_at = now() - interval '1 second'
+        WHERE audit_id = %s
+        """,
+        ("audit-exhausted",),
+    )
+    assert claim_next_job(
+        db, worker_id="replacement-worker", max_attempts=3
+    ) is None
+    queue = db.execute(
+        "SELECT status, worker_id, lease_expires_at, last_error FROM audit_queue WHERE audit_id = %s",
+        ("audit-exhausted",),
+    ).fetchone()
+    audit = db.execute(
+        "SELECT status, error FROM audits WHERE id = %s",
+        ("audit-exhausted",),
+    ).fetchone()
+    assert queue["status"] == "failed"
+    assert queue["worker_id"] is None
+    assert queue["lease_expires_at"] is None
+    assert "maximum attempts" in queue["last_error"]
+    assert audit["status"] == "failed"
+    assert audit["error"] == queue["last_error"]
+
+
+def test_postgres_queue_fails_cancelled_jobs(postgres_queue_connection):
+    db = postgres_queue_connection
+    _insert_job(db, "audit-cancelled", "project-cancelled", "org-cancelled")
+    db.execute(
+        "UPDATE audit_queue SET cancel_requested = TRUE WHERE audit_id = %s",
+        ("audit-cancelled",),
+    )
+    assert claim_next_job(db, worker_id="worker") is None
+    assert db.execute(
+        "SELECT status FROM audit_queue WHERE audit_id = %s",
+        ("audit-cancelled",),
+    ).fetchone()["status"] == "failed"
+    assert db.execute(
+        "SELECT status FROM audits WHERE id = %s",
+        ("audit-cancelled",),
+    ).fetchone()["status"] == "failed"
