@@ -26,7 +26,7 @@ def test_postgres_core_tenancy_migration_upgrade_and_downgrade():
 
         with psycopg.connect(database_url, options=f"-c search_path={schema}", autocommit=True) as connection:
             tables = {
-                row["tablename"]
+                row[0]
                 for row in connection.execute(
                     "SELECT tablename FROM pg_tables WHERE schemaname = %s", (schema,)
                 ).fetchall()
@@ -38,10 +38,10 @@ def test_postgres_core_tenancy_migration_upgrade_and_downgrade():
             }
             assert expected <= tables
             foreign_keys = connection.execute(
-                "SELECT count(*) AS count FROM information_schema.table_constraints "
+                "SELECT count(*) FROM information_schema.table_constraints "
                 "WHERE constraint_schema = %s AND constraint_type = 'FOREIGN KEY'",
                 (schema,),
-            ).fetchone()["count"]
+            ).fetchone()[0]
             assert foreign_keys >= 8
 
         command.downgrade(config, "base")
