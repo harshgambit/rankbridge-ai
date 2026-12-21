@@ -1,5 +1,7 @@
 import os
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -174,3 +176,59 @@ def test_postgres_queue_fails_cancelled_jobs(postgres_queue_connection):
         "SELECT status FROM audits WHERE id = %s",
         ("audit-cancelled",),
     ).fetchone()["status"] == "failed"
+
+
+
+def test_postgres_queue_enforces_tenant_limit_across_worker_connections(postgres_queue_connection):
+    db = postgres_queue_connection
+    database_url = os.getenv("RANKBRIDGE_TEST_POSTGRES_URL")
+    schema = db.execute("SELECT current_schema() AS schema").fetchone()["schema"]
+    db.commit()
+
+    _insert_job(db, "audit-concurrent-1", "project-concurrent-1", "org-concurrent")
+    _insert_job(db, "audit-concurrent-2", "project-concurrent-2", "org-concurrent")
+    db.commit()
+
+    import psycopg
+    from psycopg.rows import dict_row
+
+    start = threading.Barrier(2)
+
+    def claim(worker_id):
+        # Each worker uses an independent PostgreSQL connection and transaction.
+        with psycopg.connect(
+            database_url,
+            options=f"-c search_path={schema}",
+            row_factory=dict_row,
+        ) as connection:
+            start.wait(timeout=10)
+            return claim_next_job(
+                connection,
+                worker_id=worker_id,
+                lease_seconds=60,
+                max_concurrent_per_tenant=1,
+            )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [
+            executor.submit(claim, "parallel-worker-a"),
+            executor.submit(claim, "parallel-worker-b"),
+        ]
+        results = [future.result(timeout=20) for future in futures]
+
+    claimed = [result for result in results if result is not None]
+    assert len(claimed) == 1
+    assert claimed[0]["organization_id"] == "org-concurrent"
+    active = db.execute(
+        """
+        SELECT count(*) AS count
+        FROM audit_queue q
+        JOIN audits a ON a.id = q.audit_id
+        JOIN projects p ON p.id = a.project_id
+        WHERE p.organization_id = %s
+          AND q.status = 'running'
+          AND q.lease_expires_at > now()
+        """,
+        ("org-concurrent",),
+    ).fetchone()["count"]
+    assert active == 1
