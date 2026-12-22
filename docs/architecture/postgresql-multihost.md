@@ -30,7 +30,8 @@ Lease timestamps use database time (for example `CURRENT_TIMESTAMP`) for claimin
 
 - Inventory every direct SQLite connection and SQL dialect assumption across API, worker, tenancy, authentication, integrations, retention and backup code.
 - Introduce repository/session boundaries around business operations without changing existing SQLite behavior.
-- Define explicit backend selection and reject unsupported combinations at startup; never silently fall back from PostgreSQL to local SQLite.
+- **Implemented safety gate:** `RANKBRIDGE_DATABASE_BACKEND` now explicitly accepts `sqlite` and refuses `postgres` at API/worker startup until runtime repositories are converted. Unknown values fail closed. The default remains `sqlite` for backward compatibility.
+- Remaining: introduce repository/session boundaries and backend-specific implementations without silently falling back from PostgreSQL to local SQLite.
 
 ### 2. PostgreSQL schema and migrations
 

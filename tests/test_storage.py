@@ -29,3 +29,41 @@ def test_connect_sqlite_applies_worker_busy_timeout(tmp_path):
 def test_connect_sqlite_rejects_negative_busy_timeout(tmp_path):
     with pytest.raises(ValueError, match="cannot be negative"):
         connect_sqlite(str(tmp_path / "invalid.sqlite3"), busy_timeout_ms=-1)
+
+
+def test_application_backend_defaults_to_sqlite(monkeypatch):
+    from rankbridge.storage import resolve_application_backend
+
+    monkeypatch.delenv("RANKBRIDGE_DATABASE_BACKEND", raising=False)
+    assert resolve_application_backend() == "sqlite"
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "SQLITE"])
+def test_application_backend_accepts_sqlite(backend):
+    from rankbridge.storage import resolve_application_backend
+
+    assert resolve_application_backend(backend) == "sqlite"
+
+
+def test_application_backend_rejects_unknown_value():
+    from rankbridge.storage import resolve_application_backend
+
+    with pytest.raises(RuntimeError, match="must be either"):
+        resolve_application_backend("mysql")
+
+
+def test_application_backend_refuses_unfinished_postgres_runtime():
+    from rankbridge.storage import resolve_application_backend
+
+    with pytest.raises(RuntimeError, match="not yet supported"):
+        resolve_application_backend("postgres")
+
+
+def test_api_refuses_postgres_backend_before_database_initialization(tmp_path, monkeypatch):
+    from rankbridge import api
+
+    monkeypatch.setenv("RANKBRIDGE_DATABASE_BACKEND", "postgres")
+    with pytest.raises(RuntimeError, match="not yet supported"):
+        api.create_app(api_key="test-api-key-with-at-least-24-characters",
+                       database_path=str(tmp_path / "must-not-be-created.sqlite3"))
+    assert not (tmp_path / "must-not-be-created.sqlite3").exists()
