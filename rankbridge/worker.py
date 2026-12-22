@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from .audit import AuditOptions, audit_site
-from .storage import connect_sqlite
+from .storage import connect_sqlite, resolve_application_backend
 
 
 MAX_ATTEMPTS = 3
@@ -234,6 +234,7 @@ def run_worker() -> None:
     """Run the persistent worker loop until the process is stopped."""
     from .egress import validate_application_egress_configuration
     validate_application_egress_configuration()
+    resolve_application_backend()
     db_path = os.getenv("RANKBRIDGE_DATABASE_PATH", "rankbridge.sqlite3")
     worker_id = "worker-" + uuid.uuid4().hex
     poll_seconds = max(0.2, float(os.getenv("RANKBRIDGE_WORKER_POLL_SECONDS", "2")))
