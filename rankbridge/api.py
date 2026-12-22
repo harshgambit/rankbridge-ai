@@ -36,7 +36,7 @@ from .visibility import build_visibility_report
 from .google_search_console import initialize_gsc_schema
 from .fixes import build_fix_plan
 from .wordpress import initialize_wordpress_schema
-from .storage import connect_sqlite
+from .storage import connect_sqlite, resolve_application_backend
 from .sqlite_schema import initialize_database as _initialize_database
 
 
@@ -232,6 +232,7 @@ def _connect(db_path: str) -> sqlite3.Connection:
 def create_app(*, api_key: str | None = None, database_path: str | None = None) -> FastAPI:
     from .egress import validate_application_egress_configuration
     validate_application_egress_configuration()
+    resolve_application_backend()
     configured_key = api_key if api_key is not None else os.getenv("RANKBRIDGE_API_KEY")
     if configured_key is not None and len(configured_key) < 24:
         raise RuntimeError("RANKBRIDGE_API_KEY must contain at least 24 characters.")
