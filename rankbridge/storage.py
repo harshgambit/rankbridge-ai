@@ -54,3 +54,28 @@ def connect_postgres(database_url: str, *, connect_timeout: int = 5):
         row_factory=dict_row,
         application_name="rankbridge-ai",
     )
+
+
+def resolve_application_backend(value: str | None = None) -> str:
+    """Validate the requested application backend without silently falling back.
+
+    PostgreSQL migrations and low-level connection primitives exist, but API,
+    worker and feature repositories are not yet PostgreSQL-compatible. Refuse
+    PostgreSQL selection until that runtime conversion is complete.
+    """
+    import os
+
+    backend = (value if value is not None else os.getenv("RANKBRIDGE_DATABASE_BACKEND", "sqlite"))
+    backend = backend.strip().lower()
+    if backend not in {"sqlite", "postgres"}:
+        raise RuntimeError(
+            "RANKBRIDGE_DATABASE_BACKEND must be either 'sqlite' or 'postgres'."
+        )
+    if backend == "postgres":
+        raise RuntimeError(
+            "PostgreSQL is not yet supported by the RankBridge API/worker runtime. "
+            "The schema and queue foundations are available, but repositories and "
+            "runtime integration are still SQLite-only. Keep "
+            "RANKBRIDGE_DATABASE_BACKEND=sqlite until a future release enables PostgreSQL."
+        )
+    return backend
