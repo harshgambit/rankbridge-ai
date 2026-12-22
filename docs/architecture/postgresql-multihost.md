@@ -60,6 +60,13 @@ Lease timestamps use database time (for example `CURRENT_TIMESTAMP`) for claimin
 - Automatic production data migration or destructive schema conversion.
 
 
-## First PostgreSQL migration revision
+## PostgreSQL schema migration coverage
 
-The initial Alembic baseline is now present in `migrations/versions/0001_core_tenancy.py`. It creates the foundational organization, user, membership, invitation, project, audit, API-key, tenant-event and rate-limit tables. It is deliberately incomplete: the API and worker must remain on SQLite until the remaining schema and repository SQL have been ported. CI exercises both upgrade and downgrade against an isolated PostgreSQL schema.
+Alembic revisions now cover the full 31-table application schema catalog:
+
+- `0001_core_tenancy.py`: organizations, users, projects, audits, memberships, tenant API keys, tenant audit events, API rate limits and organization invitations.
+- `0002_application_schema.py`: audit queue, idempotency, progress snapshots/events, domain verification, OIDC transactions and browser sessions, Google Search Console and Bing OAuth/connections/schedules/history, WordPress connections/post locks/drafts/executions, fix decisions, AI analyses and visibility imports.
+
+The PostgreSQL queue schema includes a fencing token required by the tested multi-worker queue primitives. PostgreSQL uses native timestamp, boolean, date and binary column types where appropriate. The migration integration test verifies the complete expected table set, foreign-key presence, upgrade and downgrade against an isolated PostgreSQL schema.
+
+**Important boundary:** schema coverage is not runtime backend support. The API, worker and integration repositories still use SQLite-specific SQL and connection handling. No SQLite-to-PostgreSQL data importer or automatic backend switch is included. Keep SQLite as the active backend until repository conversion, data migration tooling and end-to-end PostgreSQL runtime tests are complete.
