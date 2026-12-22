@@ -1,5 +1,9 @@
 import os
+import sqlite3
+import tempfile
 import uuid
+
+from rankbridge.sqlite_schema import initialize_database
 
 import pytest
 
@@ -46,6 +50,51 @@ def test_postgres_application_migrations_upgrade_and_downgrade():
                 "ai_analyses", "visibility_imports",
             }
             assert expected == tables
+
+            # Compare the migrated PostgreSQL schema with a fresh, fully
+            # initialized SQLite schema. The queue fencing token is
+            # intentionally PostgreSQL-only: SQLite's single-process queue
+            # does not use distributed worker leases.
+            with tempfile.TemporaryDirectory() as directory:
+                sqlite_path = os.path.join(directory, "rankbridge.sqlite3")
+                initialize_database(sqlite_path)
+                with sqlite3.connect(sqlite_path) as sqlite_db:
+                    sqlite_tables = {
+                        row[0]
+                        for row in sqlite_db.execute(
+                            "SELECT name FROM sqlite_master "
+                            "WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+                        )
+                    }
+                    assert sqlite_tables == tables - {"alembic_version"}
+
+                    for table in sorted(sqlite_tables):
+                        sqlite_columns = {
+                            row[1]
+                            for row in sqlite_db.execute(
+                                f'PRAGMA table_info("{table}")'
+                            )
+                        }
+                        postgres_columns = {
+                            row[0]
+                            for row in connection.execute(
+                                "SELECT column_name FROM information_schema.columns "
+                                "WHERE table_schema = %s AND table_name = %s",
+                                (schema, table),
+                            ).fetchall()
+                        }
+                        allowed_postgres_only = (
+                            {"fencing_token"} if table == "audit_queue" else set()
+                        )
+                        assert postgres_columns - sqlite_columns == allowed_postgres_only, (
+                            f"{table} has unexpected PostgreSQL-only columns: "
+                            f"{postgres_columns - sqlite_columns}"
+                        )
+                        assert sqlite_columns - postgres_columns == set(), (
+                            f"{table} is missing SQLite columns in PostgreSQL: "
+                            f"{sqlite_columns - postgres_columns}"
+                        )
+
             foreign_keys = connection.execute(
                 "SELECT count(*) FROM information_schema.table_constraints "
                 "WHERE constraint_schema = %s AND constraint_type = 'FOREIGN KEY'",
