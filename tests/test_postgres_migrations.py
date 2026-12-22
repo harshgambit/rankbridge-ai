@@ -99,28 +99,38 @@ def test_postgres_application_migrations_upgrade_and_downgrade():
             # minimum constraint count. This protects tenant and lifecycle
             # cascade semantics during the PostgreSQL conversion.
             postgres_foreign_keys = {
-                (row[0], row[1], row[2], row[3], row[4].upper())
+                (row[0], row[1], row[2], row[3], row[4])
                 for row in connection.execute(
                     """
-                    SELECT source.table_name, source.column_name,
-                           target.table_name, target.column_name,
-                           rules.delete_rule
-                    FROM information_schema.table_constraints AS constraints
-                    JOIN information_schema.key_column_usage AS source
-                      ON source.constraint_catalog = constraints.constraint_catalog
-                     AND source.constraint_schema = constraints.constraint_schema
-                     AND source.constraint_name = constraints.constraint_name
-                    JOIN information_schema.constraint_column_usage AS target
-                      ON target.constraint_catalog = constraints.constraint_catalog
-                     AND target.constraint_schema = constraints.constraint_schema
-                     AND target.constraint_name = constraints.constraint_name
-                     AND target.ordinal_position = source.position_in_unique_constraint
-                    JOIN information_schema.referential_constraints AS rules
-                      ON rules.constraint_catalog = constraints.constraint_catalog
-                     AND rules.constraint_schema = constraints.constraint_schema
-                     AND rules.constraint_name = constraints.constraint_name
-                    WHERE constraints.constraint_schema = %s
-                      AND constraints.constraint_type = 'FOREIGN KEY'
+                    SELECT source_table.relname, source_column.attname,
+                           target_table.relname, target_column.attname,
+                           CASE constraint_row.confdeltype
+                             WHEN 'a' THEN 'NO ACTION'
+                             WHEN 'r' THEN 'RESTRICT'
+                             WHEN 'c' THEN 'CASCADE'
+                             WHEN 'n' THEN 'SET NULL'
+                             WHEN 'd' THEN 'SET DEFAULT'
+                           END
+                    FROM pg_constraint AS constraint_row
+                    JOIN pg_namespace AS namespace
+                      ON namespace.oid = constraint_row.connamespace
+                    JOIN pg_class AS source_table
+                      ON source_table.oid = constraint_row.conrelid
+                    JOIN pg_class AS target_table
+                      ON target_table.oid = constraint_row.confrelid
+                    JOIN LATERAL unnest(constraint_row.conkey)
+                      WITH ORDINALITY AS source_key(attnum, ordinal) ON TRUE
+                    JOIN LATERAL unnest(constraint_row.confkey)
+                      WITH ORDINALITY AS target_key(attnum, ordinal)
+                      ON target_key.ordinal = source_key.ordinal
+                    JOIN pg_attribute AS source_column
+                      ON source_column.attrelid = source_table.oid
+                     AND source_column.attnum = source_key.attnum
+                    JOIN pg_attribute AS target_column
+                      ON target_column.attrelid = target_table.oid
+                     AND target_column.attnum = target_key.attnum
+                    WHERE namespace.nspname = %s
+                      AND constraint_row.contype = 'f'
                     """,
                     (schema,),
                 ).fetchall()
