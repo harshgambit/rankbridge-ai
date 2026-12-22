@@ -95,12 +95,69 @@ def test_postgres_application_migrations_upgrade_and_downgrade():
                             f"{sqlite_columns - postgres_columns}"
                         )
 
-            foreign_keys = connection.execute(
-                "SELECT count(*) FROM information_schema.table_constraints "
-                "WHERE constraint_schema = %s AND constraint_type = 'FOREIGN KEY'",
-                (schema,),
-            ).fetchone()[0]
-            assert foreign_keys >= 18
+            # Compare foreign-key columns and delete behavior, not just a
+            # minimum constraint count. This protects tenant and lifecycle
+            # cascade semantics during the PostgreSQL conversion.
+            postgres_foreign_keys = {
+                (row[0], row[1], row[2], row[3], row[4].upper())
+                for row in connection.execute(
+                    """
+                    SELECT source.table_name, source.column_name,
+                           target.table_name, target.column_name,
+                           rules.delete_rule
+                    FROM information_schema.table_constraints AS constraints
+                    JOIN information_schema.key_column_usage AS source
+                      ON source.constraint_catalog = constraints.constraint_catalog
+                     AND source.constraint_schema = constraints.constraint_schema
+                     AND source.constraint_name = constraints.constraint_name
+                    JOIN information_schema.constraint_column_usage AS target
+                      ON target.constraint_catalog = constraints.constraint_catalog
+                     AND target.constraint_schema = constraints.constraint_schema
+                     AND target.constraint_name = constraints.constraint_name
+                     AND target.ordinal_position = source.position_in_unique_constraint
+                    JOIN information_schema.referential_constraints AS rules
+                      ON rules.constraint_catalog = constraints.constraint_catalog
+                     AND rules.constraint_schema = constraints.constraint_schema
+                     AND rules.constraint_name = constraints.constraint_name
+                    WHERE constraints.constraint_schema = %s
+                      AND constraints.constraint_type = 'FOREIGN KEY'
+                    """,
+                    (schema,),
+                ).fetchall()
+            }
+
+            with tempfile.TemporaryDirectory() as directory:
+                sqlite_path = os.path.join(directory, "rankbridge.sqlite3")
+                initialize_database(sqlite_path)
+                with sqlite3.connect(sqlite_path) as sqlite_db:
+                    sqlite_foreign_keys = set()
+                    for table_row in sqlite_db.execute(
+                        "SELECT name FROM sqlite_master "
+                        "WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+                    ):
+                        source_table = table_row[0]
+                        quoted_table = '"' + source_table.replace('"', '""') + '"'
+                        for fk in sqlite_db.execute(
+                            f"PRAGMA foreign_key_list({quoted_table})"
+                        ):
+                            target_column = fk[4]
+                            if not target_column:
+                                target_table = '"' + fk[2].replace('"', '""') + '"'
+                                primary_key = sqlite_db.execute(
+                                    f"PRAGMA table_info({target_table})"
+                                ).fetchall()
+                                target_column = next(
+                                    column[1] for column in primary_key if column[5]
+                                )
+                            sqlite_foreign_keys.add(
+                                (source_table, fk[3], fk[2], target_column, fk[6].upper())
+                            )
+
+            assert postgres_foreign_keys == sqlite_foreign_keys, (
+                "PostgreSQL foreign keys differ from SQLite. "
+                f"Missing in PostgreSQL: {sorted(sqlite_foreign_keys - postgres_foreign_keys)}; "
+                f"unexpected in PostgreSQL: {sorted(postgres_foreign_keys - sqlite_foreign_keys)}"
+            )
 
         command.downgrade(config, "base")
         with psycopg.connect(database_url, options=f"-c search_path={schema}", autocommit=True) as connection:
