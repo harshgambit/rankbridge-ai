@@ -95,12 +95,79 @@ def test_postgres_application_migrations_upgrade_and_downgrade():
                             f"{sqlite_columns - postgres_columns}"
                         )
 
-            foreign_keys = connection.execute(
-                "SELECT count(*) FROM information_schema.table_constraints "
-                "WHERE constraint_schema = %s AND constraint_type = 'FOREIGN KEY'",
-                (schema,),
-            ).fetchone()[0]
-            assert foreign_keys >= 18
+            # Compare foreign-key columns and delete behavior, not just a
+            # minimum constraint count. This protects tenant and lifecycle
+            # cascade semantics during the PostgreSQL conversion.
+            postgres_foreign_keys = {
+                (row[0], row[1], row[2], row[3], row[4])
+                for row in connection.execute(
+                    """
+                    SELECT source_table.relname, source_column.attname,
+                           target_table.relname, target_column.attname,
+                           CASE constraint_row.confdeltype
+                             WHEN 'a' THEN 'NO ACTION'
+                             WHEN 'r' THEN 'RESTRICT'
+                             WHEN 'c' THEN 'CASCADE'
+                             WHEN 'n' THEN 'SET NULL'
+                             WHEN 'd' THEN 'SET DEFAULT'
+                           END
+                    FROM pg_constraint AS constraint_row
+                    JOIN pg_namespace AS namespace
+                      ON namespace.oid = constraint_row.connamespace
+                    JOIN pg_class AS source_table
+                      ON source_table.oid = constraint_row.conrelid
+                    JOIN pg_class AS target_table
+                      ON target_table.oid = constraint_row.confrelid
+                    JOIN LATERAL unnest(constraint_row.conkey)
+                      WITH ORDINALITY AS source_key(attnum, ordinal) ON TRUE
+                    JOIN LATERAL unnest(constraint_row.confkey)
+                      WITH ORDINALITY AS target_key(attnum, ordinal)
+                      ON target_key.ordinal = source_key.ordinal
+                    JOIN pg_attribute AS source_column
+                      ON source_column.attrelid = source_table.oid
+                     AND source_column.attnum = source_key.attnum
+                    JOIN pg_attribute AS target_column
+                      ON target_column.attrelid = target_table.oid
+                     AND target_column.attnum = target_key.attnum
+                    WHERE namespace.nspname = %s
+                      AND constraint_row.contype = 'f'
+                    """,
+                    (schema,),
+                ).fetchall()
+            }
+
+            with tempfile.TemporaryDirectory() as directory:
+                sqlite_path = os.path.join(directory, "rankbridge.sqlite3")
+                initialize_database(sqlite_path)
+                with sqlite3.connect(sqlite_path) as sqlite_db:
+                    sqlite_foreign_keys = set()
+                    for table_row in sqlite_db.execute(
+                        "SELECT name FROM sqlite_master "
+                        "WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+                    ):
+                        source_table = table_row[0]
+                        quoted_table = '"' + source_table.replace('"', '""') + '"'
+                        for fk in sqlite_db.execute(
+                            f"PRAGMA foreign_key_list({quoted_table})"
+                        ):
+                            target_column = fk[4]
+                            if not target_column:
+                                target_table = '"' + fk[2].replace('"', '""') + '"'
+                                primary_key = sqlite_db.execute(
+                                    f"PRAGMA table_info({target_table})"
+                                ).fetchall()
+                                target_column = next(
+                                    column[1] for column in primary_key if column[5]
+                                )
+                            sqlite_foreign_keys.add(
+                                (source_table, fk[3], fk[2], target_column, fk[6].upper())
+                            )
+
+            assert postgres_foreign_keys == sqlite_foreign_keys, (
+                "PostgreSQL foreign keys differ from SQLite. "
+                f"Missing in PostgreSQL: {sorted(sqlite_foreign_keys - postgres_foreign_keys)}; "
+                f"unexpected in PostgreSQL: {sorted(postgres_foreign_keys - sqlite_foreign_keys)}"
+            )
 
         command.downgrade(config, "base")
         with psycopg.connect(database_url, options=f"-c search_path={schema}", autocommit=True) as connection:
