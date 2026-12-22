@@ -2627,6 +2627,7 @@ def _now() -> str:
 def create_app(*, api_key: str | None = None, database_path: str | None = None) -> FastAPI:
     from .egress import validate_application_egress_configuration
     validate_application_egress_configuration()
+    resolve_application_backend()
     operator_key_setting = os.getenv("RANKBRIDGE_OPERATOR_KEY_ENABLED", "true").strip().lower()
     if operator_key_setting in {"1", "true", "yes", "on"}:
         operator_key_enabled = True
